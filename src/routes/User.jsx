@@ -3,6 +3,7 @@ import { today, addDaysTo, diff, diffFrom, fmt, fmtDataHora, itemNome, inicioDis
 import { createLoanReservation } from '../services/dataService.js'
 import SearchBar from '../components/SearchBar.jsx'
 import LoadingState from '../components/LoadingState.jsx'
+import Photo from '../components/Photo.jsx'
 
 // Formulário que permite escolher um produto e registrar um pedido de empréstimo.
 export function Pedir({ db, toast, user }) {
@@ -92,7 +93,12 @@ export function Pedir({ db, toast, user }) {
                     setData('')
                   }}
                 >
-                  {i.photoUrl && <img className="product-photo" src={i.photoUrl} alt={`Foto de ${i.nome}`} />}
+                  <Photo
+                    className="product-photo"
+                    wrapperClassName="product-photo-frame"
+                    src={i.photoUrl}
+                    alt={`Foto de ${i.nome}`}
+                  />
                   <div className="card-body">
                     <div className="fw-semibold">{i.nome}</div>
                     <span className={`badge mt-2 text-bg-${!disponibilidadeCarregada || periodo ? 'secondary' : 'success'}`}>
@@ -240,7 +246,12 @@ export function Meus({ db, user, toast }) {
             <div key={l.id} className={`border rounded p-3 mb-2 ${alerta ? 'border-warning bg-warning-subtle' : ''}`}>
               <div className="d-flex justify-content-between align-items-start gap-2">
                 <div className="d-flex align-items-center gap-2">
-                  {produto?.photoUrl && <img className="product-photo-thumb" src={produto.photoUrl} alt={`Foto de ${itemNome(db, l.itemId)}`} />}
+                  <Photo
+                    className="product-photo-thumb"
+                    wrapperClassName="product-photo-thumb-frame"
+                    src={produto?.photoUrl}
+                    alt={`Foto de ${itemNome(db, l.itemId)}`}
+                  />
                   <div>
                     <strong>{itemNome(db, l.itemId)}</strong>
                     <div className="small text-muted">

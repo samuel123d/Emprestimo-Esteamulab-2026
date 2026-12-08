@@ -1,24 +1,21 @@
-import { useState } from 'react'
+import Photo from './Photo.jsx'
 
 function CollaboratorAvatar() {
-  const [imageFailed, setImageFailed] = useState(false)
-  if (imageFailed) return <span className="collaborator-avatar" aria-hidden="true">BF</span>
   return (
-    <img
-      className="collaborator-avatar collaborator-avatar-image"
+    <Photo
+      className="collaborator-avatar-image"
+      wrapperClassName="collaborator-avatar"
       src="https://avatars.githubusercontent.com/u/155818528?v=4"
       alt="Foto de perfil de BrunnoFOS"
-      loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setImageFailed(true)}
     />
   )
 }
 
-export default function Footer({ profile }) {
+export default function Footer({ profile, showPartners = false }) {
   return (
     <>
-      {profile && (
+      {(profile || showPartners) && (
         <footer className="site-partners">
           <div className="institutional-label">REALIZAÇÃO E PARCERIA</div>
           <div className="institutional-logo-row">
@@ -37,7 +34,12 @@ export default function Footer({ profile }) {
             rel="noopener noreferrer"
             aria-label="Samuel Anderson, criador do site, no GitHub"
           >
-            <img src="/creator/samuel.webp" alt="Foto de Samuel Anderson" />
+            <Photo
+              className="creator-credit-image"
+              wrapperClassName="creator-credit-photo-frame"
+              src="/creator/samuel.webp"
+              alt="Foto de Samuel Anderson"
+            />
             <span><strong>Samuel Anderson</strong><small>Criador do site</small></span>
           </a>
           <a
@@ -51,6 +53,19 @@ export default function Footer({ profile }) {
           <span><strong>Bruno Ferreira</strong><small>Tester do site</small></span>
           </a>
         </div>
+        <a
+          className="footer-contact-link"
+          href="https://www.instagram.com/esteamulab/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="5" />
+            <circle cx="12" cy="12" r="4" />
+            <circle className="footer-instagram-dot" cx="18" cy="6" r="1" />
+          </svg>
+          Fale conosco pelo Instagram
+        </a>
         <span className="footer-copyright">© {new Date().getFullYear()} ESTEAMULAB · Direitos reservados ao <a href="https://www.instagram.com/esteamulab/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}>ESTEAMULAB</a> e a <a className="footer-creator-trigger" href="https://samuel123d.github.io/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}>Samuel Anderson</a>.</span>
         <span className="footer-tagline">Um espaço para pensar, criar e inovar.</span>
       </footer>

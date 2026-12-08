@@ -34,6 +34,104 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    match /books/{bookId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasAll(['areas'])
+        && request.resource.data.keys().hasOnly([
+          'titulo', 'autor', 'subtitulo', 'localizacao', 'cidade', 'editora',
+          'ano', 'proprietario', 'quantidade', 'totalCopies', 'encontrado', 'origem', 'areas'
+        ])
+        && request.resource.data.titulo is string
+        && request.resource.data.titulo.size() > 0
+        && request.resource.data.quantidade is int
+        && request.resource.data.quantidade >= 0
+        && request.resource.data.encontrado is bool
+        && request.resource.data.areas is list
+        && request.resource.data.areas.size() <= 10;
+      allow delete: if isAdmin();
+    }
+
+    match /bookLoans/{loanId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() || (signedIn()
+        && request.resource.data.keys().hasAll([
+          'bookId', 'userId', 'nome', 'contato', 'inicio', 'devolucao',
+          'codigo', 'codigoEntrega', 'status', 'criado'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'bookId', 'userId', 'nome', 'contato', 'inicio', 'devolucao',
+          'codigo', 'codigoEntrega', 'status', 'criado'
+        ])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'reservado'
+        && request.resource.data.bookId is string
+        && request.resource.data.bookId.size() > 0
+        && request.resource.data.bookId.size() <= 128
+        && exists(/databases/$(database)/documents/books/$(request.resource.data.bookId))
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'user'
+        && request.resource.data.nome == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
+        && request.resource.data.contato == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.email
+        && request.resource.data.inicio is string
+        && request.resource.data.inicio.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.devolucao is string
+        && request.resource.data.devolucao.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.inicio < request.resource.data.devolucao
+        && request.resource.data.codigo is string
+        && request.resource.data.codigo.matches('^[A-HJ-NP-Z2-9]{6}$')
+        && request.resource.data.codigoEntrega is string
+        && request.resource.data.codigoEntrega.matches('^[A-HJ-NP-Z2-9]{6}$')
+        && request.resource.data.codigo != request.resource.data.codigoEntrega
+        && request.resource.data.criado is string
+        && request.resource.data.criado.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && getAfter(/databases/$(database)/documents/bookAvailability/$(request.resource.data.bookId)).data.periods
+          .hasAny([{
+            'loanId': loanId,
+            'inicio': request.resource.data.inicio,
+            'devolucao': request.resource.data.devolucao,
+            'status': 'reservado'
+          }]));
+      allow update, delete: if isAdmin();
+    }
+
+    match /bookAvailability/{bookId} {
+      allow read: if signedIn();
+      allow create: if (isAdmin()
+          && request.resource.data.keys().hasOnly(['periods', 'updatedAt'])
+          && request.resource.data.periods is list
+          && request.resource.data.periods.size() <= 500)
+        || (signedIn()
+          && request.resource.data.keys().hasOnly(['periods', 'updatedAt'])
+          && request.resource.data.periods is list
+          && request.resource.data.periods.size() == 1
+          && request.resource.data.periods.hasAny([{
+            'loanId': request.resource.data.periods[0].loanId,
+            'inicio': request.resource.data.periods[0].inicio,
+            'devolucao': request.resource.data.periods[0].devolucao,
+            'status': 'reservado'
+          }])
+          && getAfter(/databases/$(database)/documents/bookLoans/$(request.resource.data.periods[0].loanId)).data.bookId == bookId
+          && getAfter(/databases/$(database)/documents/bookLoans/$(request.resource.data.periods[0].loanId)).data.inicio == request.resource.data.periods[0].inicio
+          && getAfter(/databases/$(database)/documents/bookLoans/$(request.resource.data.periods[0].loanId)).data.devolucao == request.resource.data.periods[0].devolucao);
+      allow update: if isAdmin()
+        || (signedIn()
+          && request.resource.data.keys().hasOnly(['periods', 'updatedAt'])
+          && request.resource.data.periods is list
+          && request.resource.data.periods.size() == resource.data.periods.size() + 1
+          && request.resource.data.periods.hasAll(resource.data.periods)
+          && request.resource.data.periods.hasAny([{
+            'loanId': request.resource.data.periods[request.resource.data.periods.size() - 1].loanId,
+            'inicio': request.resource.data.periods[request.resource.data.periods.size() - 1].inicio,
+            'devolucao': request.resource.data.periods[request.resource.data.periods.size() - 1].devolucao,
+            'status': 'reservado'
+          }])
+          && getAfter(/databases/$(database)/documents/bookLoans/$(request.resource.data.periods[request.resource.data.periods.size() - 1].loanId)).data.bookId == bookId
+          && getAfter(/databases/$(database)/documents/bookLoans/$(request.resource.data.periods[request.resource.data.periods.size() - 1].loanId)).data.inicio == request.resource.data.periods[request.resource.data.periods.size() - 1].inicio
+          && getAfter(/databases/$(database)/documents/bookLoans/$(request.resource.data.periods[request.resource.data.periods.size() - 1].loanId)).data.devolucao == request.resource.data.periods[request.resource.data.periods.size() - 1].devolucao);
+      allow delete: if isAdmin();
+    }
+
     match /loans/{loanId} {
       allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
       allow create: if signedIn()
@@ -121,5 +219,57 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if isAdmin() && settingId == 'app';
     }
+
+    match /siteContent/{pageId} {
+      allow read: if pageId == 'home';
+      allow create, update: if isAdmin()
+        && pageId == 'home'
+        && request.resource.data.keys().hasAll([
+          'heroPhotos', 'members', 'aboutTitle', 'aboutText',
+          'instagramUrl', 'instagramText', 'libraryTitle', 'libraryText', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'heroPhotos', 'members', 'aboutTitle', 'aboutText',
+          'instagramUrl', 'instagramText', 'libraryTitle', 'libraryText', 'updatedAt'
+        ])
+        && request.resource.data.heroPhotos is list
+        && request.resource.data.heroPhotos.size() > 0
+        && request.resource.data.heroPhotos.size() <= 20
+        && request.resource.data.members is list
+        && request.resource.data.members.size() <= 50
+        && request.resource.data.aboutTitle is string
+        && request.resource.data.aboutText is string
+        && request.resource.data.instagramUrl is string
+        && request.resource.data.instagramText is string
+        && request.resource.data.libraryTitle is string
+        && request.resource.data.libraryText is string
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if false;
+    }
+
+    match /sitePhotos/{photoId} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['photoUrl'])
+        && request.resource.data.photoUrl is string
+        && request.resource.data.photoUrl.size() <= 1000000;
+      allow delete: if isAdmin();
+    }
+
+    match /workshopSchedule/{dateId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /workshopRequests/{requestId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.requesterId == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /workshopSettings/{settingsId} {
+      allow read: if settingsId == 'schedule';
+      allow write: if false;
+    }
   }
-}
+} 

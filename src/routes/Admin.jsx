@@ -4,6 +4,7 @@ import { uploadProductPhoto } from '../services/imageService.js'
 import { confirmLoanStatus, deleteProduct, saveProduct } from '../services/dataService.js'
 import SearchBar from '../components/SearchBar.jsx'
 import LoadingState from '../components/LoadingState.jsx'
+import Photo from '../components/Photo.jsx'
 
 // Organiza o painel administrativo em quatro áreas 
 export default function Admin(props) {
@@ -296,7 +297,14 @@ function Produtos({ db, toast }) {
               />
             </div>
             <div className="col-12 d-flex align-items-center gap-3 flex-wrap">
-              {photoPreview && <img className="product-photo-thumb" src={photoPreview} alt="Previa da foto do produto" />}
+              {photoFile && (
+                <Photo
+                  className="product-photo-thumb"
+                  wrapperClassName="product-photo-thumb-frame"
+                  src={photoPreview}
+                  alt="Previa da foto do produto"
+                />
+              )}
               <button className="btn btn-dark" disabled={uploading}>
                 {uploading ? uploadStatus : 'Adicionar produto'}
               </button>
@@ -335,7 +343,12 @@ function Produtos({ db, toast }) {
           )).map(item => (
             <li key={item.id} className="list-group-item d-flex justify-content-between align-items-center gap-3">
               <span className="d-flex align-items-center">
-                {item.photoUrl && <img className="product-photo-thumb" src={item.photoUrl} alt={`Foto de ${item.nome}`} />}
+                <Photo
+                  className="product-photo-thumb"
+                  wrapperClassName="product-photo-thumb-frame"
+                  src={item.photoUrl}
+                  alt={`Foto de ${item.nome}`}
+                />
                 <span><strong>{item.nome}</strong> <span className="text-muted small">{item.desc}</span></span>
               </span>
               <span className="text-nowrap">
@@ -474,7 +487,12 @@ function Usuarios({ db, toast }) {
                           {visibleLoans.map(loan => (
                             <li key={loan.id} className="user-loan-detail border rounded p-2 mb-2">
                               <div className="d-flex align-items-center gap-2 mb-2">
-                                {loan.fotoProduto && <img className="product-photo-thumb" src={loan.fotoProduto} alt={`Foto de ${loan.nomeProduto}`} />}
+                                <Photo
+                                  className="product-photo-thumb"
+                                  wrapperClassName="product-photo-thumb-frame"
+                                  src={loan.fotoProduto}
+                                  alt={`Foto de ${loan.nomeProduto}`}
+                                />
                                 <div>
                                   <div className="fw-semibold">{loan.nomeProduto}</div>
                                   {loan.descProduto && <div className="text-muted">{loan.descProduto}</div>}

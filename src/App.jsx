@@ -10,48 +10,44 @@ import Admin from './routes/Admin.jsx'
 import { Meus, Pedir } from './routes/User.jsx'
 import Navbar from './components/Navbar.jsx'
 import Footer from './components/Footer.jsx'
+import Photo from './components/Photo.jsx'
+import InstitutionalHome from './components/InstitutionalHome.jsx'
+import InstitutionalLibrary from './components/InstitutionalLibrary.jsx'
+import InstitutionalLoans from './components/InstitutionalLoans.jsx'
+import SiteAdmin from './routes/SiteAdmin.jsx'
+import LibraryPortal from './routes/LibraryPortal.jsx'
+import WorkshopScheduler from './routes/WorkshopScheduler.jsx'
+import { DEFAULT_SITE_CONTENT, saveSiteContent, subscribeToSiteContent } from './services/siteContentService.js'
 
 // Valores iniciais exibidos enquanto as coleções do Firestore carregam.
-const EMPTY_DB = { items: [], loans: [], availability: [], users: [], cfg: { diasAviso: 1, maxDias: 30 } }
-const UPDATES_VERSION = '2026-10-20-role-updates'
-const ROLE_UPDATES = {
-  user: {
-    title: 'Novidades para usuários',
-    items: [
-      'No catálogo, você pode ver se um produto está disponível, emprestado ou reservado, além da previsão de retorno.',
-      'Você pode reservar um período futuro após a data de retorno prevista do produto.',
-      'A busca de produtos tem sugestões abaixo do campo e procura somente pelo nome do produto.',
-      'Em “Meus empréstimos”, você pode buscar seus registros e consultar a data em que cada reserva foi feita.',
-      'O catálogo e seu histórico mostram indicadores enquanto os dados estão carregando.',
-    ],
-  },
-  admin: {
-    title: 'Novidades para administradores',
-    items: [
-      'A busca do Painel filtra empréstimos e lembretes por produto, usuário, datas, status ou código.',
-      'Na área Produtos, a busca filtra por nome, descrição e disponibilidade.',
-      'Na aba Usuários, a busca encontra contas e empréstimos; os detalhes dos produtos agora podem ser expandidos ou recolhidos.',
-      'O painel bloqueia a confirmação de retirada se o produto já estiver emprestado, inclusive em validações concorrentes.',
-      'O painel mostra indicadores de carregamento para empréstimos, produtos e dados de usuários.',
-      'As reservas futuras são registradas no Firestore e a disponibilidade compartilhada é sincronizada pelo painel.',
-    ],
-  },
+const EMPTY_DB = {
+  items: [],
+  loans: [],
+  availability: [],
+  books: [],
+  bookLoans: [],
+  bookAvailability: [],
+  users: [],
+  cfg: { diasAviso: 1, maxDias: 30 },
 }
 
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [profile, setProfile] = useState(null)
   const [db, setDb] = useState(EMPTY_DB)
+  const [siteContent, setSiteContent] = useState(DEFAULT_SITE_CONTENT)
+  const [siteContentIssue, setSiteContentIssue] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [page, setPage] = useState('home')
   const [view, setView] = useState('pedir')
   const [message, setMessage] = useState('')
   const [repairingProfile, setRepairingProfile] = useState(false)
   const [profileIssue, setProfileIssue] = useState(null)
   const [creatorEgg, setCreatorEgg] = useState(false)
-  const [showUpdates, setShowUpdates] = useState(false)
   const dbRef = useRef(EMPTY_DB)
   const syncedLoansRef = useRef('')
   const toastTimerRef = useRef(null)
+  const authDestinationRef = useRef(null)
 
   // Acompanha login e logout feitos pelo Firebase Authentication.
   useEffect(() => watchAuth(user => {
@@ -65,6 +61,21 @@ export default function App() {
       setDb(EMPTY_DB)
     }
   }), [])
+
+  useEffect(() => subscribeToSiteContent(
+    content => {
+      setSiteContent(content)
+      setSiteContentIssue(null)
+    },
+    setSiteContentIssue,
+  ), [])
+
+  useEffect(() => {
+    if (page === 'auth' && authUser && (!loading || profile)) {
+      setPage(authDestinationRef.current || 'loans')
+      authDestinationRef.current = null
+    }
+  }, [authUser, loading, page, profile])
 
   // Lê o papel da conta no Firestore; o usuário não pode alterar o próprio papel.
   useEffect(() => {
@@ -92,21 +103,6 @@ export default function App() {
       setLoading(false)
     })
   }, [authUser])
-
-  // Exibe cada comunicado uma vez por conta e por navegador.
-  useEffect(() => {
-    if (!profile) {
-      setShowUpdates(false)
-      return
-    }
-    const key = `esteamulab-updates-${UPDATES_VERSION}-${profile.role}-${profile.id}`
-    try {
-      setShowUpdates(localStorage.getItem(key) !== 'seen')
-    } catch (error) {
-      setMessage(`Não foi possível verificar as novidades já exibidas: ${error.message}`)
-      setShowUpdates(true)
-    }
-  }, [profile])
 
   // Assina apenas os dados permitidos para o papel atual e recebe atualizações em tempo real.
   useEffect(() => {
@@ -224,15 +220,14 @@ export default function App() {
     }
   }
 
-  function dismissUpdates() {
-    if (!profile) return
-    const key = `esteamulab-updates-${UPDATES_VERSION}-${profile.role}-${profile.id}`
-    try {
-      localStorage.setItem(key, 'seen')
-      setShowUpdates(false)
-    } catch (error) {
-      setMessage(`Não foi possível salvar que você já viu as novidades: ${error.message}`)
-    }
+  function navigate(destination) {
+    if (destination === 'auth') authDestinationRef.current = null
+    setPage(destination)
+  }
+
+  function requestLogin(destination) {
+    authDestinationRef.current = destination
+    setPage('auth')
   }
 
   // Aguarda a validação da sessão, do perfil e das permissões antes de mostrar a tela.
@@ -242,70 +237,85 @@ export default function App() {
 
   return (
     <>
-      <Navbar profile={profile} onLogout={logoutUser} />
+      <Navbar profile={profile} page={page} onNavigate={navigate} onLogout={logoutUser} />
 
-      <main className="container pb-5" style={{ maxWidth: 960 }}>
-        {!authUser && <Auth toast={toast} onCreatorClick={surpriseCreator} />}
-        {profile && showUpdates && (
-          <section className="updates-notice mb-4" aria-labelledby="updates-title">
-            <div className="updates-heading">
-              <div>
-                <span className="updates-kicker">NOVIDADES DO ESTEAMULAB</span>
-                <h2 id="updates-title">{ROLE_UPDATES[profile.role].title}</h2>
-              </div>
-              <button className="btn btn-sm btn-outline-secondary" type="button" onClick={dismissUpdates}>
-                Entendi, fechar
-              </button>
-            </div>
-            <ul className="mb-0">
-              {ROLE_UPDATES[profile.role].items.map(item => <li key={item}>{item}</li>)}
-            </ul>
-          </section>
-        )}
-        {authUser && !profile && (
-          <div className="alert alert-danger">
-            <p className="mb-2">
-              {profileIssue === 'missing'
-                ? 'A conta existe no Authentication, mas falta o perfil correspondente no Firestore.'
-                : profileIssue === 'invalid-role'
-                  ? 'O perfil existe, mas o campo role precisa ser user ou admin.'
-                  : 'Não foi possível ler o perfil no Firestore. Confira as regras e o documento da conta.'}
-            </p>
-            <p className="small mb-2">No Firestore, o documento precisa estar em <code>users/{authUser.uid}</code>. Conta: {authUser.email || 'sem e-mail'}.</p>
-            {profileIssue === 'permission-denied' && <p className="small mb-2">A leitura foi bloqueada pelas regras. Publique as regras atualizadas do arquivo <code>firestore.rules</code>.</p>}
-            <div className="d-flex flex-wrap gap-2">
-              {profileIssue === 'missing' && (
-                <button className="btn btn-sm btn-danger" onClick={repairProfile} disabled={repairingProfile}>
-                  {repairingProfile ? 'Tentando...' : 'Criar perfil comum de usuário'}
-                </button>
-              )}
-              <button className="btn btn-sm btn-outline-dark" onClick={returnToLogin}>
-                Voltar para o login
-              </button>
-            </div>
-          </div>
-        )}
-        {profile?.role === 'admin' && <Admin {...props} />}
-        {profile?.role === 'user' && (
-          <>
-            <ul className="nav nav-pills mb-4">
-              {[
-                ['pedir', 'Pedir empréstimo'],
-                ['meus', 'Meus empréstimos'],
-              ].map(([key, label]) => (
-                <li className="nav-item" key={key}>
-                  <button className={`nav-link ${view === key ? 'active' : ''}`} onClick={() => setView(key)}>
-                    {label}
+      {page === 'site-admin' && profile?.role === 'admin' ? (
+        <SiteAdmin content={siteContent} issue={siteContentIssue} onSave={saveSiteContent} toast={toast} />
+      ) : page === 'home' ? (
+        <InstitutionalHome
+          onExplore={() => navigate('loans')}
+          onLibrary={() => navigate('library')}
+          content={siteContent}
+        />
+      ) : page === 'auth' ? (
+        <main className="auth-page">
+          {!authUser && <Auth toast={toast} onCreatorClick={surpriseCreator} />}
+        </main>
+      ) : page === 'loans' && !authUser ? (
+        <InstitutionalLoans onNavigate={navigate} onLogin={() => requestLogin('loans')} />
+      ) : page === 'library' && profile ? (
+        <main className="container pb-5" style={{ maxWidth: 1100 }}>
+          <LibraryPortal db={db} toast={toast} user={profile} isAdmin={profile.role === 'admin'} />
+        </main>
+      ) : page === 'library' && !authUser ? (
+        <InstitutionalLibrary onNavigate={navigate} onLogin={() => requestLogin('library')} content={siteContent} />
+      ) : page === 'workshops' && (!authUser || profile) ? (
+        <main className="container pb-5" style={{ maxWidth: 1100 }}>
+          <WorkshopScheduler
+            user={profile}
+            isAdmin={profile?.role === 'admin'}
+            onLogin={() => requestLogin('workshops')}
+            toast={toast}
+            instagramUrl={siteContent.instagramUrl}
+          />
+        </main>
+      ) : (
+        <main className="container pb-5" style={{ maxWidth: 960 }}>
+          {authUser && !profile && (
+            <div className="alert alert-danger">
+              <p className="mb-2">
+                {profileIssue === 'missing'
+                  ? 'A conta existe no Authentication, mas falta o perfil correspondente no Firestore.'
+                  : profileIssue === 'invalid-role'
+                    ? 'O perfil existe, mas o campo role precisa ser user ou admin.'
+                    : 'Não foi possível ler o perfil no Firestore. Confira as regras e o documento da conta.'}
+              </p>
+              <p className="small mb-2">No Firestore, o documento precisa estar em <code>users/{authUser.uid}</code>. Conta: {authUser.email || 'sem e-mail'}.</p>
+              {profileIssue === 'permission-denied' && <p className="small mb-2">A leitura foi bloqueada pelas regras. Publique as regras atualizadas do arquivo <code>firestore.rules</code>.</p>}
+              <div className="d-flex flex-wrap gap-2">
+                {profileIssue === 'missing' && (
+                  <button className="btn btn-sm btn-danger" onClick={repairProfile} disabled={repairingProfile}>
+                    {repairingProfile ? 'Tentando...' : 'Criar perfil comum de usuário'}
                   </button>
-                </li>
-              ))}
-            </ul>
-            {view === 'pedir' ? <Pedir {...props} /> : <Meus {...props} />}
-          </>
-        )}
-      </main>
+                )}
+                <button className="btn btn-sm btn-outline-dark" onClick={returnToLogin}>
+                  Voltar para o login
+                </button>
+              </div>
+            </div>
+          )}
+          {profile?.role === 'admin' && <Admin {...props} />}
+          {profile?.role === 'user' && (
+            <>
+              <ul className="nav nav-pills mb-4">
+                {[
+                  ['pedir', 'Pedir empréstimo'],
+                  ['meus', 'Meus empréstimos'],
+                ].map(([key, label]) => (
+                  <li className="nav-item" key={key}>
+                    <button className={`nav-link ${view === key ? 'active' : ''}`} onClick={() => setView(key)}>
+                      {label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {view === 'pedir' ? <Pedir {...props} /> : <Meus {...props} />}
+            </>
+          )}
+        </main>
+      )}
 
-      <Footer profile={profile} />
+      <Footer profile={profile} showPartners={page !== 'auth'} />
       <Analytics />
 
       {creatorEgg && <div className="creator-egg-backdrop" role="presentation">
@@ -313,7 +323,12 @@ export default function App() {
           <button className="creator-egg-close" type="button" aria-label="Fechar surpresa" onClick={() => setCreatorEgg(false)}>×</button>
           <div className="egg-confetti" aria-hidden="true">{Array.from({ length: 18 }, (_, index) => <i key={index} style={{ '--left': `${index * 5.55}%`, '--duration': `${1.6 + index % 5 * 0.25}s`, '--delay': `${index % 7 * -0.4}s` }} />)}</div>
           <img className="egg-cashew" src="/caju-favicon.png" alt="" />
-          <img className="egg-portrait" src="/creator/samuel.webp" alt="Samuel, criador do ESTEAMULAB" />
+          <Photo
+            className="egg-portrait-image"
+            wrapperClassName="egg-portrait"
+            src="/creator/samuel.webp"
+            alt="Samuel, criador do ESTEAMULAB"
+          />
           <span className="egg-kicker">SEGREDO DESBLOQUEADO</span>
           <h2 id="creator-egg-title">O criador apareceu!</h2>
           <p>Samuel Anderson Machado Lopes<br /><strong>Gênio do empréstimo. Lenda do caju.</strong></p>

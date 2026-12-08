@@ -17,6 +17,55 @@ const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const staleClaimMilliseconds = 15 * 60 * 1000;
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+interface WorkshopRequestRecord {
+  date?: string;
+  startTime?: string;
+  endTime?: string;
+  title?: string;
+  responsible?: string;
+  requesterId?: string;
+  requesterName?: string;
+  requesterEmail?: string;
+  participantCount?: number;
+  school?: string;
+  notes?: string;
+  bookingId?: string;
+  status?: string;
+}
+
+interface WorkshopHours {
+  start: string;
+  end: string;
+}
+
+interface WorkshopSettings {
+  weekdays: WorkshopHours;
+  saturday: WorkshopHours;
+  blockedDates: {date: string; reason: string}[];
+  offerings: string[];
+}
+
+const defaultWorkshopSettings: WorkshopSettings = {
+  weekdays: {start: "08:00", end: "17:00"},
+  saturday: {start: "13:00", end: "17:00"},
+  blockedDates: [],
+  offerings: [
+    "Pensamento Computacional",
+    "Concepção da Abordagem STEAM",
+    "Placas Controladoras I",
+    "Placas Controladoras II",
+    "Prototipação, Modelagem Impressão 3D",
+    "IA Generativa e Modelos de Linguagens (LLM)",
+    "Robótica Educativa e IoT",
+    "BNCC computação na Educação Básica",
+    "Serra, Furadeira e Ferramentas de bancada",
+    "Metodologias Ativas I: Aprendizagem Baseada em Projetos",
+    "Metodologias Ativas I",
+    "Metodologias Ativas II",
+    "Workshop de IA para educação infantil e anos iniciais",
+  ],
+};
+
 /**
  * Creates a reservation only when its requested dates do not conflict.
  */
@@ -156,6 +205,434 @@ export const syncLoanAvailability = onDocumentWritten(
   },
 );
 
+export const requestWorkshopBooking = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Entre para solicitar uma oficina.");
+  }
+
+  const date = request.data?.date;
+  const title = request.data?.title;
+  const startTime = request.data?.startTime;
+  const endTime = request.data?.endTime;
+  const participantCount = request.data?.participantCount;
+  const school = request.data?.school;
+  const notes = request.data?.notes;
+  if (
+    !isCalendarDate(date) ||
+    typeof title !== "string" ||
+    title.trim().length < 2 ||
+    title.trim().length > 100 ||
+    !isClockTime(startTime) ||
+    !isClockTime(endTime) ||
+    startTime >= endTime ||
+    !Number.isInteger(participantCount) ||
+    participantCount < 1 ||
+    participantCount > 500 ||
+    typeof school !== "string" ||
+    school.trim().length < 2 ||
+    school.trim().length > 120 ||
+    (notes !== undefined && (typeof notes !== "string" || notes.length > 1000))
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Confira a data, horário, oficina, escola e número de participantes.",
+    );
+  }
+  if (date < dateInSaoPaulo(0)) {
+    throw new HttpsError("invalid-argument", "Escolha um dia futuro ou hoje.");
+  }
+
+  const db = getFirestore();
+  const requesterId = request.auth.uid;
+  const profileSnapshot = await db.collection("users").doc(requesterId).get();
+  const profile = profileSnapshot.data();
+  if (!profile || profile.role !== "user") {
+    throw new HttpsError(
+      "permission-denied",
+      "Somente usuários podem solicitar oficinas.",
+    );
+  }
+  const requesterName = typeof profile.name === "string" ?
+    profile.name.trim() :
+    "";
+  const requesterEmail = typeof profile.email === "string" ?
+    profile.email.trim() :
+    "";
+  if (!requesterName || !emailPattern.test(requesterEmail)) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Seu perfil precisa ter nome e e-mail válidos para solicitar uma oficina.",
+    );
+  }
+
+  const requestRef = db.collection("workshopRequests").doc();
+  const scheduleRef = db.collection("workshopSchedule").doc(requestRef.id);
+  const settingsRef = db.collection("workshopSettings").doc("schedule");
+  const workshopTitle = title.trim();
+  await db.runTransaction(async (transaction) => {
+    const [settingsSnapshot, dayBookings] = await Promise.all([
+      transaction.get(settingsRef),
+      transaction.get(db.collection("workshopSchedule").where("date", "==", date)),
+    ]);
+    const settings = parseWorkshopSettings(settingsSnapshot.data());
+    if (!isWorkshopOfferingAvailable(workshopTitle, settings)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Esta oficina não está mais na lista de atividades oferecidas.",
+      );
+    }
+    if (!isWorkshopSlotAllowed(date, startTime, endTime, settings)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "O dia está fechado, bloqueado ou o horário escolhido está fora do expediente.",
+      );
+    }
+
+    const overlaps = dayBookings.docs.some((bookingSnapshot) => {
+      const booking = bookingSnapshot.data();
+      return (
+        (booking.status === "pending" || booking.status === "confirmed") &&
+        workshopTimesOverlap(startTime, endTime, booking.startTime, booking.endTime)
+      );
+    });
+    if (overlaps) {
+      throw new HttpsError(
+        "already-exists",
+        "Este horário acabou de ser solicitado ou confirmado. Escolha outro período.",
+      );
+    }
+
+    transaction.create(requestRef, {
+      date,
+      startTime,
+      endTime,
+      title: workshopTitle,
+      responsible: requesterName,
+      requesterId,
+      requesterName,
+      requesterEmail,
+      participantCount,
+      school: school.trim(),
+      notes: typeof notes === "string" ? notes.trim() : "",
+      bookingId: scheduleRef.id,
+      status: "pending",
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    transaction.create(scheduleRef, {
+      date,
+      startTime,
+      endTime,
+      title: workshopTitle,
+      responsible: requesterName,
+      requestId: requestRef.id,
+      status: "pending",
+    });
+  });
+
+  return {id: requestRef.id, date, startTime, endTime, status: "pending"};
+});
+
+export const updateWorkshopHours = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Entre como administrador.");
+  }
+  const db = getFirestore();
+  const adminSnapshot = await db.collection("users").doc(request.auth.uid).get();
+  if (adminSnapshot.data()?.role !== "admin") {
+    throw new HttpsError(
+      "permission-denied",
+      "Somente administradores podem alterar os horários.",
+    );
+  }
+
+  const weekdays = request.data?.weekdays;
+  const saturday = request.data?.saturday;
+  if (
+    !isClockTime(weekdays?.start) ||
+    !isClockTime(weekdays?.end) ||
+    weekdays.start >= weekdays.end ||
+    !isClockTime(saturday?.start) ||
+    !isClockTime(saturday?.end) ||
+    saturday.start < "12:00" ||
+    saturday.start >= saturday.end
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Informe horários válidos; sábado só pode abrir a partir das 12:00.",
+    );
+  }
+
+  const settingsRef = db.collection("workshopSettings").doc("schedule");
+  await db.runTransaction(async (transaction) => {
+    const current = await transaction.get(settingsRef);
+    const settings = parseWorkshopSettings(current.data());
+    transaction.set(settingsRef, {
+      weekdays: {start: weekdays.start, end: weekdays.end},
+      saturday: {start: saturday.start, end: saturday.end},
+      blockedDates: settings.blockedDates,
+      offerings: settings.offerings,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return {success: true};
+});
+
+export const updateWorkshopOfferings = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Entre como administrador.");
+  }
+  const offerings = request.data?.offerings;
+  if (
+    !Array.isArray(offerings) ||
+    offerings.length < 1 ||
+    offerings.length > 40 ||
+    offerings.some((title: unknown) =>
+      typeof title !== "string" || title.trim().length < 2 || title.trim().length > 100
+    )
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Cadastre até 40 oficinas, com nomes entre 2 e 100 caracteres.",
+    );
+  }
+  const normalized = offerings.map((title: string) => title.trim());
+  const uniqueTitles = new Set(normalized.map(title => title.toLocaleLowerCase("pt-BR")));
+  if (uniqueTitles.size !== normalized.length) {
+    throw new HttpsError("invalid-argument", "Remova nomes de oficinas duplicados.");
+  }
+
+  const db = getFirestore();
+  const adminSnapshot = await db.collection("users").doc(request.auth.uid).get();
+  if (adminSnapshot.data()?.role !== "admin") {
+    throw new HttpsError(
+      "permission-denied",
+      "Somente administradores podem alterar as oficinas oferecidas.",
+    );
+  }
+
+  const settingsRef = db.collection("workshopSettings").doc("schedule");
+  await db.runTransaction(async (transaction) => {
+    const current = await transaction.get(settingsRef);
+    const settings = parseWorkshopSettings(current.data());
+    transaction.set(settingsRef, {
+      ...settings,
+      offerings: normalized,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return {success: true};
+});
+
+export const setWorkshopDateBlock = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Entre como administrador.");
+  }
+  const date = request.data?.date;
+  const blocked = request.data?.blocked;
+  const reason = request.data?.reason;
+  if (
+    !isCalendarDate(date) ||
+    typeof blocked !== "boolean" ||
+    (reason !== undefined && (typeof reason !== "string" || reason.length > 120))
+  ) {
+    throw new HttpsError("invalid-argument", "Data ou motivo de bloqueio inválido.");
+  }
+  if (date < dateInSaoPaulo(0)) {
+    throw new HttpsError("invalid-argument", "Só é possível alterar dias futuros.");
+  }
+
+  const db = getFirestore();
+  const adminSnapshot = await db.collection("users").doc(request.auth.uid).get();
+  if (adminSnapshot.data()?.role !== "admin") {
+    throw new HttpsError(
+      "permission-denied",
+      "Somente administradores podem bloquear ou liberar datas.",
+    );
+  }
+
+  const settingsRef = db.collection("workshopSettings").doc("schedule");
+  await db.runTransaction(async (transaction) => {
+    const [settingsSnapshot, dayBookings] = await Promise.all([
+      transaction.get(settingsRef),
+      transaction.get(db.collection("workshopSchedule").where("date", "==", date)),
+    ]);
+    const settings = parseWorkshopSettings(settingsSnapshot.data());
+    const existing = settings.blockedDates.filter(block => block.date !== date);
+
+    if (blocked && dayBookings.docs.some(snapshot => {
+      const status = snapshot.data().status;
+      return status === "pending" || status === "confirmed";
+    })) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Cancele primeiro os agendamentos pendentes ou confirmados deste dia.",
+      );
+    }
+    if (blocked) {
+      existing.push({date, reason: typeof reason === "string" ? reason.trim() : ""});
+    }
+
+    transaction.set(settingsRef, {
+      ...settings,
+      blockedDates: existing,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return {success: true};
+});
+
+export const decideWorkshopBooking = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Entre como administrador.");
+  }
+  const requestId = request.data?.requestId;
+  const decision = request.data?.decision;
+  if (
+    typeof requestId !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,128}$/.test(requestId) ||
+    !["approve", "reject", "cancel"].includes(decision)
+  ) {
+    throw new HttpsError("invalid-argument", "Solicitação ou decisão inválida.");
+  }
+
+  const db = getFirestore();
+  const adminSnapshot = await db.collection("users").doc(request.auth.uid).get();
+  if (adminSnapshot.data()?.role !== "admin") {
+    throw new HttpsError(
+      "permission-denied",
+      "Somente administradores podem decidir solicitações.",
+    );
+  }
+
+  const requestRef = db.collection("workshopRequests").doc(requestId);
+  const adminId = request.auth.uid;
+  await db.runTransaction(async (transaction) => {
+    const requestSnapshot = await transaction.get(requestRef);
+    if (!requestSnapshot.exists) {
+      throw new HttpsError("not-found", "Solicitação não encontrada.");
+    }
+    const workshop = requestSnapshot.data() as WorkshopRequestRecord;
+    const scheduleRef = workshop.bookingId ?
+        db.collection("workshopSchedule").doc(workshop.bookingId) :
+      null;
+    const scheduleSnapshot = scheduleRef ?
+      await transaction.get(scheduleRef) :
+      null;
+
+    if (decision === "approve" && workshop.status !== "pending") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Somente solicitações pendentes podem ser aprovadas.",
+      );
+    }
+    if (decision === "reject" && workshop.status !== "pending") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Somente solicitações pendentes podem ser recusadas.",
+      );
+    }
+    if (decision === "cancel" && workshop.status !== "confirmed") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Somente oficinas confirmadas podem ser canceladas.",
+      );
+    }
+    if (!scheduleRef || !scheduleSnapshot?.exists) {
+      throw new HttpsError(
+        "failed-precondition",
+        "O dia da solicitação não está mais reservado.",
+      );
+    }
+    if ((scheduleSnapshot.data() as {requestId?: string}).requestId !== requestId) {
+      throw new HttpsError(
+        "failed-precondition",
+        "A reserva do dia não corresponde a esta solicitação.",
+      );
+    }
+    if (decision === "approve" && workshop.date! < dateInSaoPaulo(0)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "A data já passou e não pode ser aprovada.",
+      );
+    }
+
+    const status = decision === "approve" ?
+      "confirmed" :
+      decision === "reject" ? "rejected" : "cancelled";
+    transaction.update(requestRef, {
+      status,
+      decidedAt: FieldValue.serverTimestamp(),
+      decidedBy: adminId,
+    });
+    if (decision === "approve") {
+      transaction.update(scheduleRef, {status: "confirmed"});
+    } else {
+      transaction.delete(scheduleRef);
+    }
+  });
+
+  return {success: true};
+});
+
+export const notifyWorkshopAdmins = onDocumentWritten(
+  {
+    document: "workshopRequests/{requestId}",
+    retry: true,
+    secrets: [smtpUser, smtpAppPassword],
+  },
+  async (event) => {
+    const previous = event.data?.before.exists ?
+      event.data.before.data() as WorkshopRequestRecord :
+      undefined;
+    const current = event.data?.after.exists ?
+      event.data.after.data() as WorkshopRequestRecord :
+      undefined;
+    if (!current) return;
+
+    let subject: string;
+    let action: string;
+    if (!previous) {
+      subject = `Nova solicitação de oficina: ${current.title || "sem título"}`;
+      action = "solicitada e aguardando aprovação";
+    } else {
+      if (previous.status === current.status) return;
+      action = current.status === "confirmed" ?
+        "aprovada" :
+        current.status === "rejected" ?
+          "recusada" :
+          current.status === "cancelled" ? "cancelada" : "";
+      if (!action) return;
+      subject = `Oficina ${action}: ${current.title || "sem título"}`;
+    }
+
+    await sendAdminNotification(
+      getFirestore(),
+      event.id,
+      subject,
+      [
+        `A oficina "${current.title || "sem título"}" foi ${action}.`,
+        `Data: ${formatNotificationDate(current.date)}.`,
+        `Horário: ${current.startTime || "não informado"}–${current.endTime || "não informado"}.`,
+        `Responsável: ${current.requesterName || current.responsible || "não informado"}.`,
+        `Escola: ${current.school || "não informada"}.`,
+        `Participantes: ${current.participantCount ?? "não informado"}.`,
+        `Observações: ${current.notes || "nenhuma"}.`,
+        `E-mail: ${current.requesterEmail || "não informado"}.`,
+      ].join("\n"),
+    );
+  },
+);
+
+export const notifyProductLoanAdmins = makeLoanAdminNotification(
+  "loans/{loanId}",
+  "produto",
+);
+
+export const notifyBookLoanAdmins = makeLoanAdminNotification(
+  "bookLoans/{loanId}",
+  "livro",
+);
+
 async function refreshAvailabilityProjection(
   db: FirebaseFirestore.Firestore,
 ): Promise<void> {
@@ -263,6 +740,103 @@ function isCalendarDate(value: unknown): value is string {
   }
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function isClockTime(value: unknown): value is string {
+  return typeof value === "string" &&
+    /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function parseWorkshopSettings(
+  value?: FirebaseFirestore.DocumentData,
+): WorkshopSettings {
+  const weekdays = value?.weekdays as Partial<WorkshopHours> | undefined;
+  const saturday = value?.saturday as Partial<WorkshopHours> | undefined;
+  const rawBlockedDates = value?.blockedDates;
+  const blockedDates = Array.isArray(rawBlockedDates) ?
+    rawBlockedDates.filter((entry): entry is {date: string; reason: string} =>
+      typeof entry === "object" &&
+      entry !== null &&
+      isCalendarDate(entry.date) &&
+      typeof entry.reason === "string"
+    ) :
+    defaultWorkshopSettings.blockedDates;
+  const rawOfferings = value?.offerings;
+  const parsedOfferings = Array.isArray(rawOfferings) ?
+    rawOfferings.filter((title): title is string =>
+      typeof title === "string" && title.trim().length >= 2 && title.trim().length <= 100
+    ).map(title => title.trim()) :
+    [];
+  const offerings = parsedOfferings.length ?
+    parsedOfferings :
+    defaultWorkshopSettings.offerings;
+
+  return {
+    weekdays: {
+      start: isClockTime(weekdays?.start) ?
+        weekdays.start :
+        defaultWorkshopSettings.weekdays.start,
+      end: isClockTime(weekdays?.end) ?
+        weekdays.end :
+        defaultWorkshopSettings.weekdays.end,
+    },
+    saturday: {
+      start: isClockTime(saturday?.start) ?
+        saturday.start :
+        defaultWorkshopSettings.saturday.start,
+      end: isClockTime(saturday?.end) ?
+        saturday.end :
+        defaultWorkshopSettings.saturday.end,
+    },
+    blockedDates,
+    offerings,
+  };
+}
+
+export function isWorkshopOfferingAvailable(
+  title: string,
+  settings: WorkshopSettings,
+): boolean {
+  const normalizedTitle = title.trim().toLocaleLowerCase("pt-BR");
+  return settings.offerings.some(
+    offering => offering.toLocaleLowerCase("pt-BR") === normalizedTitle,
+  );
+}
+
+export function isWorkshopSlotAllowed(
+  date: string,
+  startTime: string,
+  endTime: string,
+  settings: WorkshopSettings,
+): boolean {
+  if (
+    !isCalendarDate(date) ||
+    !isClockTime(startTime) ||
+    !isClockTime(endTime) ||
+    startTime >= endTime ||
+    settings.blockedDates.some(block => block.date === date)
+  ) {
+    return false;
+  }
+  const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+  if (weekday === 0) return false;
+  const hours = weekday === 6 ? settings.saturday : settings.weekdays;
+  return (
+    isClockTime(hours.start) &&
+    isClockTime(hours.end) &&
+    hours.start < hours.end &&
+    startTime >= hours.start &&
+    endTime <= hours.end
+  );
+}
+
+export function workshopTimesOverlap(
+  startTime: string,
+  endTime: string,
+  otherStart: string,
+  otherEnd: string,
+): boolean {
+  return startTime < otherEnd && endTime > otherStart;
 }
 
 function calendarDayDifference(start: string, end: string): number {
@@ -409,6 +983,163 @@ interface Loan {
   emailReminderStatus?: string;
   emailReminderClaimedAt?: Timestamp;
   emailReminderClaimToken?: string;
+}
+
+function makeLoanAdminNotification(
+  document: string,
+  kind: "produto" | "livro",
+) {
+  return onDocumentWritten(
+    {
+      document,
+      retry: true,
+      secrets: [smtpUser, smtpAppPassword],
+    },
+    async (event) => {
+      const previous = event.data?.before.exists ?
+        event.data.before.data() as Record<string, unknown> :
+        undefined;
+      const current = event.data?.after.exists ?
+        event.data.after.data() as Record<string, unknown> :
+        undefined;
+      if (!current) return;
+      if (!previous && kind === "livro" && current.origem === "planilha") return;
+      if (previous && previous.status === current.status) return;
+
+      const action = previous ?
+        `status atualizado para ${notificationStatus(current.status)}` :
+        "novo pedido de empréstimo";
+      const itemId = kind === "livro" ? current.bookId : current.itemId;
+      const collectionName = kind === "livro" ? "books" : "items";
+      const itemSnapshot = typeof itemId === "string" ?
+        await getFirestore().collection(collectionName).doc(itemId).get() :
+        null;
+      const itemName = kind === "livro" ?
+        itemSnapshot?.data()?.titulo :
+        itemSnapshot?.data()?.nome;
+      const subject = `${kind === "livro" ? "Livro" : "Produto"}: ${action}`;
+      const body = [
+        `O empréstimo de ${kind} foi ${action}.`,
+        `Item: ${typeof itemName === "string" ? itemName : "não encontrado"}.`,
+        `Usuário: ${typeof current.nome === "string" ? current.nome : "não informado"}.`,
+        `E-mail: ${typeof current.contato === "string" ? current.contato : "não informado"}.`,
+        `Início: ${typeof current.inicio === "string" ? formatNotificationDate(current.inicio) : "não informado"}.`,
+        `Devolução: ${typeof current.devolucao === "string" ? formatNotificationDate(current.devolucao) : "não informada"}.`,
+      ].join("\n");
+
+      await sendAdminNotification(getFirestore(), event.id, subject, body);
+    },
+  );
+}
+
+function notificationStatus(status: unknown): string {
+  if (status === "reservado") return "reservado";
+  if (status === "emprestado") return "retirado";
+  if (status === "devolvido") return "devolvido";
+  if (status === "cancelado") return "cancelado";
+  return typeof status === "string" ? status : "desconhecido";
+}
+
+function formatNotificationDate(value: unknown): string {
+  return isCalendarDate(value) ? value.split("-").reverse().join("/") : "não informada";
+}
+
+async function sendAdminNotification(
+  db: FirebaseFirestore.Firestore,
+  eventId: string,
+  subject: string,
+  text: string,
+): Promise<void> {
+  const deliveryRef = db.collection("adminEmailDeliveries").doc(eventId);
+  const claimToken = randomUUID();
+  const claimed = await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(deliveryRef);
+    const delivery = snapshot.data();
+    if (delivery?.status === "sent") return false;
+    const claimTime = (delivery?.claimedAt as Timestamp | undefined)?.toMillis() || 0;
+    if (
+      delivery?.status === "sending" &&
+      Date.now() - claimTime < staleClaimMilliseconds
+    ) {
+      throw new Error("A notificação deste evento já está sendo enviada.");
+    }
+
+    transaction.set(deliveryRef, {
+      status: "sending",
+      claimToken,
+      claimedAt: FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+  if (!claimed) return;
+
+  try {
+    const sender = smtpUser.value().trim();
+    const appPassword = smtpAppPassword.value().replace(/\s/g, "");
+    if (!emailPattern.test(sender) || !appPassword) {
+      throw new Error("Configure SMTP_USER e SMTP_APP_PASSWORD nos segredos do Firebase.");
+    }
+
+    const adminSnapshot = await db.collection("users")
+      .where("role", "==", "admin")
+      .get();
+    const recipients = [...new Set(adminSnapshot.docs
+      .map(snapshot => snapshot.data().email)
+      .filter((email): email is string =>
+        typeof email === "string" && emailPattern.test(email.trim())
+      )
+      .map(email => email.trim()))];
+    if (recipients.length === 0) {
+      throw new Error("Nenhum perfil administrador tem um e-mail válido.");
+    }
+
+    const transporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {user: sender, pass: appPassword},
+    });
+    await transporter.sendMail({
+      from: `"ESTEAMULAB" <${sender}>`,
+      to: recipients.join(", "),
+      subject,
+      text,
+    });
+
+    await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(deliveryRef);
+      if (snapshot.data()?.claimToken !== claimToken) return;
+      transaction.update(deliveryRef, {
+        status: "sent",
+        sentAt: FieldValue.serverTimestamp(),
+        claimedAt: FieldValue.delete(),
+        claimToken: FieldValue.delete(),
+      });
+    });
+  } catch (error) {
+    try {
+      await db.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(deliveryRef);
+        if (snapshot.data()?.claimToken !== claimToken) return;
+        transaction.update(deliveryRef, {
+          status: "failed",
+          failedAt: FieldValue.serverTimestamp(),
+          claimedAt: FieldValue.delete(),
+          claimToken: FieldValue.delete(),
+          errorCode: getErrorCode(error) || "notification-error",
+        });
+      });
+    } catch (stateError) {
+      logger.error("Não foi possível atualizar o estado do aviso por e-mail", {
+        eventId,
+        errorCode: getErrorCode(stateError),
+      });
+    }
+    logger.error("Falha ao notificar os administradores por e-mail", {
+      eventId,
+      errorCode: getErrorCode(error),
+      responseCode: getResponseCode(error),
+    });
+    throw error;
+  }
 }
 
   // Envia um lembrete sob demanda, apenas para administradores autenticados

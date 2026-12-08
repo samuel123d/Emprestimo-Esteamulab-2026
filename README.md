@@ -4,18 +4,13 @@ Aplicação web para controlar o empréstimo de produtos. Usuários podem criar 
 
 ## Atualizações recentes
 
+- **04/12/2026:** a página inicial institucional apresenta fotos do laboratório em um carrossel; administradores podem editar fotos, integrantes, textos, Instagram e Biblioteca em uma área separada.
 - **20/10/2026:** o catálogo identifica produtos emprestados e permite agendar reservas para períodos posteriores à previsão de retorno, evitando conflito de datas.
 - **20/10/2026:** cada área tem uma busca própria com sugestões exibidas abaixo do campo; no catálogo de empréstimos, a busca considera somente o nome do produto.
 - **20/10/2026:** os empréstimos e produtos associados a cada usuário no painel administrativo podem ser expandidos para consultar fotos, descrição, status e datas sem deixar a tabela extensa.
 - **20/10/2026:** indicadores de carregamento aparecem junto às listas de dados do Firestore.
 - **20/10/2026:** a data da reserva aparece para usuários e administradores, e o rodapé foi centralizado.
-- **20/10/2026:** avisos de novidades separados por perfil aparecem após o login uma vez por conta e por perfil neste navegador. Usuários recebem orientações sobre catálogo, reservas e histórico; administradores recebem informações sobre buscas e ferramentas do painel. O aviso pode ser fechado; uma nova versão poderá aparecer em uma atualização futura.
 - **20/10/2026:** o rodapé identifica Samuel Anderson (criador) e Bruno Ferreira (tester), com links para seus perfis. A surpresa do criador é aberta ao clicar na logo do cartão da tela inicial, sem ação na logo do navbar.
-
-### Novidades exibidas para cada perfil
-
-- **Usuários:** disponibilidade e previsão de retorno dos produtos, reserva de períodos futuros, sugestões de busca pelo nome do produto, consulta da data da reserva e indicadores de carregamento do catálogo e do histórico.
-- **Administradores:** buscas específicas do painel, produtos e usuários, detalhes expansíveis dos empréstimos, proteção contra retirada duplicada, indicadores de carregamento e sincronização da disponibilidade pelo painel.
 
 ## Requisitos
 
@@ -99,10 +94,22 @@ O cadastro pelo site cria contas comuns. A aplicação não oferece cadastro de 
 Crie o banco em **Firestore Database** e publique as regras necessárias para reservas:
 
 ```bash
-firebase deploy --only firestore:rules --project emprestimo-2026
+firebase deploy --only firestore:rules,storage --project emprestimo-2026
 ```
 
 As reservas e a verificação de conflitos usam transações do Firestore diretamente no navegador; esse fluxo não depende de Cloud Functions nem do plano Blaze. A coleção `itemAvailability` contém somente datas, status e identificadores opacos das reservas, sem nomes, contatos ou códigos. Depois de publicar as regras, um administrador deve entrar no painel uma vez para sincronizar as reservas já existentes. Administradores são identificados pelo campo `role: "admin"` no documento `users/{UID}`.
+
+### Biblioteca e empréstimos de livros
+
+Com uma conta autenticada, abra **Biblioteca** no menu. Usuários podem adicionar vários títulos ao carrinho, reservar todos para o mesmo período e consultar seus códigos em **Meus livros emprestados**. Administradores têm painel com empréstimos ativos, atrasos, tempo com cada livro e ações de devolução para registros importados.
+
+Na aba **Importar planilha**, o administrador pode carregar o catálogo da aba compartilhada do Google Sheets ou enviar um CSV baixado pelo menu **Arquivo → Fazer download → Valores separados por vírgula (.csv)**. A importação lê os dados bibliográficos, os nomes em `NOME` e as datas em `EMPRESTIMO`/`DEVOLUÇÃO`. Títulos repetidos do mesmo autor são agrupados, e os registros de retirada/devolução alimentam o painel administrativo. Registros sem data de devolução são tratados como empréstimos em andamento, com prazo previsto de 30 dias, e podem ser encerrados pelo administrador no painel. Os filtros temáticos de Matemática, Ciências, Tecnologia, Inteligência Artificial, Engenharia/Robótica, Educação e STEM/STEAM são inferidos dos títulos e demais metadados; **Outros** reúne os livros sem correspondência.
+
+O catálogo e as reservas de livros ficam nas coleções `books`, `bookLoans` e `bookAvailability`, separadas dos empréstimos de produtos. Depois de atualizar o código, publique as regras novas com `firebase deploy --only firestore:rules --project emprestimo-2026`.
+
+### Conteúdo do site e fotos
+
+O administrador autenticado encontra **Gerenciar site** no navbar para editar as fotos do carrossel principal, cadastrar integrantes com nome, curso, atuação e foto, além dos textos de Sobre, Instagram e Biblioteca. As imagens são otimizadas e salvas como documentos individuais na coleção `sitePhotos`, seguindo o fluxo usado para fotos dos produtos e sem depender do Firebase Storage. O conteúdo de texto e as referências às imagens ficam em `siteContent/home`. As regras permitem leitura pública das fotos e restringem o envio e a edição a administradores. Para publicar as regras atualizadas, execute `firebase deploy --only firestore:rules --project emprestimo-2026`.
 
 ### Criar ou promover um administrador
 
@@ -115,11 +122,35 @@ Se o documento ainda não existir, crie `users/{UID}` com os campos `name`, `ema
 
 ### Avisos de devolução por e-mail
 
-No painel, **Abrir no Gmail** prepara uma mensagem para o endereço cadastrado, com assunto, data, código e contagem regressiva até o fim do dia de devolução. Na tela **Meus empréstimos**, o tempo restante é atualizado a cada segundo. É necessário estar conectado ao Gmail no navegador; confira a mensagem e clique em **Enviar**. O site não consegue confirmar se ela foi enviada. O envio automático diário não está ativo nesta configuração.
+As Cloud Functions enviam avisos aos administradores quando alguém solicita uma oficina, quando uma solicitação de oficina é aprovada/recusada/cancelada, quando é criado um empréstimo de produto ou livro e quando seu status muda (retirada, devolução ou cancelamento). Os perfis administradores precisam ter `role: "admin"` e um e-mail válido no documento `users/{UID}`.
+
+O envio usa Gmail SMTP no backend. Configure os segredos sem colocá-los no código ou no frontend:
+
+```powershell
+firebase functions:secrets:set SMTP_USER
+firebase functions:secrets:set SMTP_APP_PASSWORD
+firebase deploy --only functions,firestore:rules --project emprestimo-2026
+```
+
+`SMTP_USER` é a conta remetente e `SMTP_APP_PASSWORD` é uma senha de app dessa conta. As notificações são tentadas novamente pelo Firebase em caso de falha temporária; o envio ainda depende de credenciais válidas e da disponibilidade/aceitação do Gmail.
+
+Na tela de empréstimos, **Abrir no Gmail** também pode preparar manualmente um lembrete para a pessoa que pegou um item. Na tela **Meus empréstimos**, o tempo restante é atualizado a cada segundo.
+
+### Agendamento de oficinas
+
+A opção **Oficinas** mostra um calendário público com horários livres, pedidos pendentes e oficinas confirmadas. Administradores mantêm a lista de oficinas oferecidas, que aparece como opções no formulário. Usuários entram para escolher uma oficina e informar início/fim, número de participantes, escola e observações opcionais; o responsável vem do perfil. Um pedido pendente segura apenas o intervalo solicitado, e horários consecutivos podem ser reservados. O domingo fica fechado; sábados aceitam somente horários a partir das 12h.
+
+Administradores aprovam/recusam pedidos, cancelam confirmações, configuram o expediente de segunda a sexta e sábado à tarde e bloqueiam/liberam datas específicas. As inscrições são gravadas no Firestore e não sincronizam com Google Agenda. O calendário público mostra apenas o nome da oficina, responsável, horário e estado; os dados da escola e dos participantes ficam restritos ao responsável e aos administradores.
+
+Publique as regras e funções atualizadas para habilitar o fluxo:
+
+```powershell
+firebase deploy --only functions,firestore:rules --project emprestimo-2026
+```
 
 ### Fotos dos produtos
 
-As imagens são otimizadas no navegador e salvas como Data URL no campo `photoUrl` do produto no Firestore, seguindo o fluxo do repositório S4Solution-Retirada. Não é necessário configurar Cloudinary nem Firebase Storage para enviar fotos. Imagens PNG, JPEG e WebP de até 20 MB são aceitas; antes de salvar, são redimensionadas e convertidas para JPEG para respeitar o limite de tamanho por documento do Firestore.
+As imagens de produtos são otimizadas no navegador e salvas como Data URL no campo `photoUrl` do produto no Firestore, seguindo o fluxo do repositório S4Solution-Retirada. Imagens PNG, JPEG e WebP de até 20 MB são aceitas; antes de salvar, são redimensionadas e convertidas para JPEG para respeitar o limite de tamanho por documento do Firestore.
 
 ## Comandos disponíveis
 
