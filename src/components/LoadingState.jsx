@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import educatorReflections, { getPageReflectionIndex } from '../utils/educatorReflections.js'
+import educatorReflections, { getNextReflectionIndex, getPageReflectionIndex } from '../utils/educatorReflections.js'
 
 export default function LoadingState({ label = 'Carregando dados...', fullScreen = false }) {
   const [activeReflection, setActiveReflection] = useState(getPageReflectionIndex)
@@ -8,7 +8,7 @@ export default function LoadingState({ label = 'Carregando dados...', fullScreen
     if (!fullScreen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
 
     const intervalId = window.setInterval(() => {
-      setActiveReflection(current => (current + 1) % educatorReflections.length)
+      setActiveReflection(getNextReflectionIndex())
     }, 8000)
 
     return () => window.clearInterval(intervalId)
@@ -24,6 +24,13 @@ export default function LoadingState({ label = 'Carregando dados...', fullScreen
           <p>{educatorReflections[activeReflection].text}</p>
           <cite>
             Reflexão baseada em {educatorReflections[activeReflection].inspiration}.{' '}
+            {educatorReflections[activeReflection].award && (
+              <>
+                <a href={educatorReflections[activeReflection].awardUrl} target="_blank" rel="noopener noreferrer">
+                  Reconhecimento no Lattes: {educatorReflections[activeReflection].award}
+                </a>.{' '}
+              </>
+            )}
             <a href={educatorReflections[activeReflection].url} target="_blank" rel="noopener noreferrer">
               {educatorReflections[activeReflection].source}
             </a>

@@ -235,6 +235,13 @@ export default function Auth({ toast, onCreatorClick }) {
         <p>{educatorReflections[activeReflection].text}</p>
         <cite>
           Reflexão baseada em {educatorReflections[activeReflection].inspiration}.{' '}
+          {educatorReflections[activeReflection].award && (
+            <>
+              <a href={educatorReflections[activeReflection].awardUrl} target="_blank" rel="noopener noreferrer">
+                Reconhecimento no Lattes: {educatorReflections[activeReflection].award}
+              </a>.{' '}
+            </>
+          )}
           <a href={educatorReflections[activeReflection].url} target="_blank" rel="noopener noreferrer">
             {educatorReflections[activeReflection].source}
           </a>
