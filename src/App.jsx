@@ -10,6 +10,7 @@ import Admin from './routes/Admin.jsx'
 import { Meus, Pedir } from './routes/User.jsx'
 import Navbar from './components/Navbar.jsx'
 import Footer from './components/Footer.jsx'
+import LoadingState from './components/LoadingState.jsx'
 import Photo from './components/Photo.jsx'
 import InstitutionalHome from './components/InstitutionalHome.jsx'
 import InstitutionalLibrary from './components/InstitutionalLibrary.jsx'
@@ -230,8 +231,24 @@ export default function App() {
     setPage('auth')
   }
 
-  // Aguarda a validação da sessão, do perfil e das permissões antes de mostrar a tela.
-  if (loading) return <main className="loading-screen"><img className="loading-logo" src="/logos/esteamulab-logo.png" alt="ESTEAMULAB" /><div className="loading-spinner" /><p>Preparando suas descobertas...</p></main>
+  // Mantém a página pública acessível enquanto a sessão e os dados são validados.
+  if (loading) {
+    return (
+      <>
+        <Navbar profile={profile} page="home" onNavigate={navigate} onLogout={logoutUser} />
+        <div className="loading-fallback-status">
+          <LoadingState label="Preparando suas descobertas..." />
+        </div>
+        <InstitutionalHome
+          onExplore={() => navigate('loans')}
+          onLibrary={() => navigate('library')}
+          content={siteContent}
+        />
+        <Footer profile={profile} showPartners />
+        <Analytics />
+      </>
+    )
+  }
 
   const props = { db, update, toast, user: profile }
 
