@@ -232,8 +232,13 @@ export default function Auth({ toast, onCreatorClick }) {
         </div>
       </div>
       <blockquote className="auth-educator-reflection" aria-live="polite" aria-atomic="true">
-        <p>“{educatorReflections[activeReflection].text}”</p>
-        <cite>Reflexão inspirada em {educatorReflections[activeReflection].inspiration}</cite>
+        <p>{educatorReflections[activeReflection].text}</p>
+        <cite>
+          Reflexão baseada em {educatorReflections[activeReflection].inspiration}.{' '}
+          <a href={educatorReflections[activeReflection].url} target="_blank" rel="noopener noreferrer">
+            {educatorReflections[activeReflection].source}
+          </a>
+        </cite>
       </blockquote>
     </section>
   )

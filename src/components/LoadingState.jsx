@@ -21,8 +21,13 @@ export default function LoadingState({ label = 'Carregando dados...', fullScreen
         <div className="loading-spinner" />
         <p>{label}</p>
         <blockquote key={activeReflection} className="loading-reflection" aria-live="polite" aria-atomic="true">
-          <p>“{educatorReflections[activeReflection].text}”</p>
-          <cite>Reflexão inspirada em {educatorReflections[activeReflection].inspiration}</cite>
+          <p>{educatorReflections[activeReflection].text}</p>
+          <cite>
+            Reflexão baseada em {educatorReflections[activeReflection].inspiration}.{' '}
+            <a href={educatorReflections[activeReflection].url} target="_blank" rel="noopener noreferrer">
+              {educatorReflections[activeReflection].source}
+            </a>
+          </cite>
         </blockquote>
       </main>
     )

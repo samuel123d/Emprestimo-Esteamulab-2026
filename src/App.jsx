@@ -32,15 +32,12 @@ const EMPTY_DB = {
   cfg: { diasAviso: 1, maxDias: 30 },
 }
 
-const MAX_INITIAL_LOADING_WAIT_MS = 8000
-
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [profile, setProfile] = useState(null)
   const [db, setDb] = useState(EMPTY_DB)
   const [siteContent, setSiteContent] = useState(DEFAULT_SITE_CONTENT)
   const [siteContentLoading, setSiteContentLoading] = useState(true)
-  const [siteContentWaitExpired, setSiteContentWaitExpired] = useState(false)
   const [siteContentIssue, setSiteContentIssue] = useState(null)
   const [loadedHeroPhotoUrl, setLoadedHeroPhotoUrl] = useState('')
   const [loading, setLoading] = useState(true)
@@ -87,17 +84,6 @@ export default function App() {
   ), [])
 
   useEffect(() => {
-    if (!siteContentLoading) return undefined
-
-    setSiteContentWaitExpired(false)
-    const timeoutId = window.setTimeout(
-      () => setSiteContentWaitExpired(true),
-      MAX_INITIAL_LOADING_WAIT_MS,
-    )
-    return () => window.clearTimeout(timeoutId)
-  }, [siteContentLoading])
-
-  useEffect(() => {
     if (siteContentLoading || siteContentIssue || !firstHeroPhotoUrl) return undefined
 
     let active = true
@@ -105,7 +91,6 @@ export default function App() {
     const markReady = () => {
       if (active) setLoadedHeroPhotoUrl(firstHeroPhotoUrl)
     }
-    const timeoutId = window.setTimeout(markReady, MAX_INITIAL_LOADING_WAIT_MS)
 
     image.onload = markReady
     image.onerror = markReady
@@ -113,7 +98,6 @@ export default function App() {
 
     return () => {
       active = false
-      window.clearTimeout(timeoutId)
       image.onload = null
       image.onerror = null
     }
@@ -280,7 +264,7 @@ export default function App() {
   }
 
   // Aguarda a validação da sessão, do perfil e das permissões antes de mostrar a tela.
-  if (loading || (siteContentLoading && !siteContentWaitExpired) || waitingForHeroPhoto) {
+  if (loading || siteContentLoading || waitingForHeroPhoto) {
     return <LoadingState fullScreen label="Preparando suas descobertas..." />
   }
 
@@ -297,8 +281,8 @@ export default function App() {
           onExplore={() => navigate('loans')}
           onLibrary={() => navigate('library')}
           content={siteContent}
-          photosLoading={siteContentLoading && !siteContentWaitExpired}
-          photosError={Boolean(siteContentIssue || (siteContentWaitExpired && siteContentLoading))}
+          photosLoading={siteContentLoading}
+          photosError={Boolean(siteContentIssue)}
         />
       ) : page === 'auth' ? (
         <main className="auth-page">

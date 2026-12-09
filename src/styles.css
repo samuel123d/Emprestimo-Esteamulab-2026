@@ -44,6 +44,7 @@ body {
 .auth-educator-reflection { grid-column:1/-1;width:min(100%,760px);margin:0 auto;padding:.85rem 1.2rem;border:1px solid #e4eaf1;border-radius:16px;background:#ffffffd9;box-shadow:0 12px 30px #18344d0b;text-align:center; }
 .auth-educator-reflection p { margin:0;color:#34445a;font-size:.9rem;font-weight:650;line-height:1.5; }
 .auth-educator-reflection cite { display:block;margin-top:.35rem;color:#147a91;font-size:.76rem;font-style:normal; }
+.auth-educator-reflection cite a,.loading-reflection cite a { color:inherit;font-weight:650;text-underline-offset:2px; }
 .auth-steps { position:relative;z-index:1;display:flex;gap:1.2rem;flex-wrap:wrap;margin-top:2rem;color:#aee7dc;font-size:.72rem;letter-spacing:.05em; }
 .auth-steps b { display:block;color:#fff;font-size:.82rem;letter-spacing:0; }
 .auth-card { position:relative;z-index:2;border:1px solid #e4eaf1;border-radius:24px;box-shadow:0 24px 65px #18344d18; }
