@@ -254,13 +254,13 @@ export default function App() {
       ) : page === 'loans' && !authUser ? (
         <InstitutionalLoans onNavigate={navigate} onLogin={() => requestLogin('loans')} />
       ) : page === 'library' && profile ? (
-        <main className="container pb-5" style={{ maxWidth: 1100 }}>
+        <main className="container pb-5 app-content library-portal" style={{ maxWidth: 1100 }}>
           <LibraryPortal db={db} toast={toast} user={profile} isAdmin={profile.role === 'admin'} />
         </main>
       ) : page === 'library' && !authUser ? (
         <InstitutionalLibrary onNavigate={navigate} onLogin={() => requestLogin('library')} content={siteContent} />
       ) : page === 'workshops' && (!authUser || profile) ? (
-        <main className="container pb-5" style={{ maxWidth: 1100 }}>
+        <main className="container pb-5 app-content" style={{ maxWidth: 1100 }}>
           <WorkshopScheduler
             user={profile}
             isAdmin={profile?.role === 'admin'}
@@ -270,7 +270,7 @@ export default function App() {
           />
         </main>
       ) : (
-        <main className="container pb-5" style={{ maxWidth: 960 }}>
+        <main className="container pb-5 app-content" style={{ maxWidth: 960 }}>
           {authUser && !profile && (
             <div className="alert alert-danger">
               <p className="mb-2">
