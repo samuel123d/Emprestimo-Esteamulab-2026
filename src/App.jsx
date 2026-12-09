@@ -147,7 +147,7 @@ export default function App() {
       onChange: next => {
         dbRef.current = next
         setDb(next)
-        setLoading(false)
+        setLoading(!next.ready.all)
         if (profile.role === 'admin' && next.ready.all) {
           const serializedLoans = JSON.stringify([next.items, next.loans])
           if (serializedLoans !== syncedLoansRef.current) {

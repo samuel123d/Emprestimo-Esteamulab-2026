@@ -25,4 +25,21 @@ const educatorReflections = [
   },
 ]
 
+let pageReflectionIndex
+
+export function getPageReflectionIndex() {
+  if (pageReflectionIndex !== undefined) return pageReflectionIndex
+  if (typeof window === 'undefined') return 0
+
+  const savedIndex = window.localStorage.getItem('esteamulab-reflection-index')
+  const previousIndex = savedIndex === null ? -1 : Number(savedIndex)
+  const availableIndexes = educatorReflections
+    .map((_, index) => index)
+    .filter(index => index !== previousIndex)
+
+  pageReflectionIndex = availableIndexes[Math.floor(Math.random() * availableIndexes.length)]
+  window.localStorage.setItem('esteamulab-reflection-index', String(pageReflectionIndex))
+  return pageReflectionIndex
+}
+
 export default educatorReflections

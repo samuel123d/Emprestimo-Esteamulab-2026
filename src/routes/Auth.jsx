@@ -1,7 +1,7 @@
 // Tela de acesso: usuários podem cadastrar ou entrar por e-mail e também usar Google.
 import { useEffect, useState } from 'react'
 import { loginAdmin, loginUser, loginWithGoogle, registerUser, requestPasswordReset } from '../services/authService.js'
-import educatorReflections from '../utils/educatorReflections.js'
+import educatorReflections, { getPageReflectionIndex } from '../utils/educatorReflections.js'
 
 // Converte erros do Firebase em instruções que façam sentido para a pessoa usuária.
 function authErrorMessage(error) {
@@ -29,7 +29,7 @@ export default function Auth({ toast, onCreatorClick }) {
   const [sending, setSending] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
-  const [activeReflection, setActiveReflection] = useState(0)
+  const [activeReflection, setActiveReflection] = useState(getPageReflectionIndex)
 
   useEffect(() => {
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches

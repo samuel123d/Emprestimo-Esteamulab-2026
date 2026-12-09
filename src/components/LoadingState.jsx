@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import educatorReflections from '../utils/educatorReflections.js'
+import educatorReflections, { getPageReflectionIndex } from '../utils/educatorReflections.js'
 
 export default function LoadingState({ label = 'Carregando dados...', fullScreen = false }) {
-  const [activeReflection, setActiveReflection] = useState(0)
+  const [activeReflection, setActiveReflection] = useState(getPageReflectionIndex)
 
   useEffect(() => {
     if (!fullScreen || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
