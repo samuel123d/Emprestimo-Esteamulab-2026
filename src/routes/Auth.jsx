@@ -1,21 +1,7 @@
 // Tela de acesso: usuários podem cadastrar ou entrar por e-mail e também usar Google.
 import { useEffect, useState } from 'react'
 import { loginAdmin, loginUser, loginWithGoogle, registerUser, requestPasswordReset } from '../services/authService.js'
-
-const educatorReflections = [
-  {
-    text: 'Aprender começa com a curiosidade e cresce no diálogo.',
-    inspiration: 'Paulo Freire',
-  },
-  {
-    text: 'A escola pública pode formar pessoas e fortalecer a democracia.',
-    inspiration: 'Anísio Teixeira',
-  },
-  {
-    text: 'Ensinar também é despertar o desejo de descobrir.',
-    inspiration: 'Rubem Alves',
-  },
-]
+import educatorReflections from '../utils/educatorReflections.js'
 
 // Converte erros do Firebase em instruções que façam sentido para a pessoa usuária.
 function authErrorMessage(error) {
@@ -163,10 +149,6 @@ export default function Auth({ toast, onCreatorClick }) {
         <span className="auth-kicker">CRIAR · EXPLORAR · APRENDER</span>
         <h1>Ideias em movimento.<br /><span>Conhecimento compartilhado.</span></h1>
         <p>Um espaço para emprestar, experimentar e transformar curiosidade em novas descobertas.</p>
-        <blockquote className="auth-educator-reflection" aria-live="polite" aria-atomic="true">
-          <p>“{educatorReflections[activeReflection].text}”</p>
-          <cite>Reflexão inspirada em {educatorReflections[activeReflection].inspiration}</cite>
-        </blockquote>
         <div className="auth-steps"><span>01 <b>Escolha</b></span><span>02 <b>Explore</b></span><span>03 <b>Compartilhe</b></span></div>
       </div>
       <div className="card auth-card">
@@ -249,6 +231,10 @@ export default function Auth({ toast, onCreatorClick }) {
           <img className="logo-imd" src="/logos/imd.png" alt="Instituto Metrópole Digital" />
         </div>
       </div>
+      <blockquote className="auth-educator-reflection" aria-live="polite" aria-atomic="true">
+        <p>“{educatorReflections[activeReflection].text}”</p>
+        <cite>Reflexão inspirada em {educatorReflections[activeReflection].inspiration}</cite>
+      </blockquote>
     </section>
   )
 }

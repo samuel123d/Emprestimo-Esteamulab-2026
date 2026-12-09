@@ -32,12 +32,17 @@ const EMPTY_DB = {
   cfg: { diasAviso: 1, maxDias: 30 },
 }
 
+const MAX_INITIAL_LOADING_WAIT_MS = 8000
+
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [profile, setProfile] = useState(null)
   const [db, setDb] = useState(EMPTY_DB)
   const [siteContent, setSiteContent] = useState(DEFAULT_SITE_CONTENT)
+  const [siteContentLoading, setSiteContentLoading] = useState(true)
+  const [siteContentWaitExpired, setSiteContentWaitExpired] = useState(false)
   const [siteContentIssue, setSiteContentIssue] = useState(null)
+  const [loadedHeroPhotoUrl, setLoadedHeroPhotoUrl] = useState('')
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState('home')
   const [view, setView] = useState('pedir')
@@ -49,6 +54,12 @@ export default function App() {
   const syncedLoansRef = useRef('')
   const toastTimerRef = useRef(null)
   const authDestinationRef = useRef(null)
+  const firstHeroPhotoUrl = siteContent.heroPhotos[0]?.photoUrl || ''
+  const waitingForHeroPhoto = Boolean(
+    firstHeroPhotoUrl
+    && !siteContentIssue
+    && loadedHeroPhotoUrl !== firstHeroPhotoUrl,
+  )
 
   // Acompanha login e logout feitos pelo Firebase Authentication.
   useEffect(() => watchAuth(user => {
@@ -67,9 +78,46 @@ export default function App() {
     content => {
       setSiteContent(content)
       setSiteContentIssue(null)
+      setSiteContentLoading(false)
     },
-    setSiteContentIssue,
+    issue => {
+      setSiteContentIssue(issue)
+      setSiteContentLoading(false)
+    },
   ), [])
+
+  useEffect(() => {
+    if (!siteContentLoading) return undefined
+
+    setSiteContentWaitExpired(false)
+    const timeoutId = window.setTimeout(
+      () => setSiteContentWaitExpired(true),
+      MAX_INITIAL_LOADING_WAIT_MS,
+    )
+    return () => window.clearTimeout(timeoutId)
+  }, [siteContentLoading])
+
+  useEffect(() => {
+    if (siteContentLoading || siteContentIssue || !firstHeroPhotoUrl) return undefined
+
+    let active = true
+    const image = new window.Image()
+    const markReady = () => {
+      if (active) setLoadedHeroPhotoUrl(firstHeroPhotoUrl)
+    }
+    const timeoutId = window.setTimeout(markReady, MAX_INITIAL_LOADING_WAIT_MS)
+
+    image.onload = markReady
+    image.onerror = markReady
+    image.src = firstHeroPhotoUrl
+
+    return () => {
+      active = false
+      window.clearTimeout(timeoutId)
+      image.onload = null
+      image.onerror = null
+    }
+  }, [firstHeroPhotoUrl, siteContentIssue, siteContentLoading])
 
   useEffect(() => {
     if (page === 'auth' && authUser && (!loading || profile)) {
@@ -231,23 +279,9 @@ export default function App() {
     setPage('auth')
   }
 
-  // Mantém a página pública acessível enquanto a sessão e os dados são validados.
-  if (loading) {
-    return (
-      <>
-        <Navbar profile={profile} page="home" onNavigate={navigate} onLogout={logoutUser} />
-        <div className="loading-fallback-status">
-          <LoadingState label="Preparando suas descobertas..." />
-        </div>
-        <InstitutionalHome
-          onExplore={() => navigate('loans')}
-          onLibrary={() => navigate('library')}
-          content={siteContent}
-        />
-        <Footer profile={profile} showPartners />
-        <Analytics />
-      </>
-    )
+  // Aguarda a validação da sessão, do perfil e das permissões antes de mostrar a tela.
+  if (loading || (siteContentLoading && !siteContentWaitExpired) || waitingForHeroPhoto) {
+    return <LoadingState fullScreen label="Preparando suas descobertas..." />
   }
 
   const props = { db, update, toast, user: profile }
@@ -263,6 +297,8 @@ export default function App() {
           onExplore={() => navigate('loans')}
           onLibrary={() => navigate('library')}
           content={siteContent}
+          photosLoading={siteContentLoading && !siteContentWaitExpired}
+          photosError={Boolean(siteContentIssue || (siteContentWaitExpired && siteContentLoading))}
         />
       ) : page === 'auth' ? (
         <main className="auth-page">

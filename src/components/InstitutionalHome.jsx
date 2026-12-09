@@ -17,7 +17,7 @@ const pillars = [
   },
 ]
 
-function LabCarousel({ photos }) {
+function LabCarousel({ photos, photosLoading, photosError }) {
   const [activePhoto, setActivePhoto] = useState(0)
   const [isHovered, setIsHovered] = useState(false)
   const [isFocused, setIsFocused] = useState(false)
@@ -64,7 +64,25 @@ function LabCarousel({ photos }) {
     setIsDragging(false)
   }
 
-  if (!photos.length) return null
+  if (!photos.length) {
+    if (!photosLoading && !photosError) return null
+
+    return (
+      <div className="lab-carousel" role="region" aria-label="Fotos do ESTEAMULAB" aria-roledescription="carrossel">
+        <div className="lab-carousel-frame lab-carousel-loading" role="status" aria-live="polite">
+          {photosLoading ? (
+            <>
+              <span className="loading-spinner" aria-hidden="true" />
+              <span>Carregando fotos...</span>
+            </>
+          ) : (
+            <span>Não foi possível carregar as fotos.</span>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   const photo = photos[activePhoto] || photos[0]
 
   return (
@@ -92,6 +110,7 @@ function LabCarousel({ photos }) {
           wrapperClassName="lab-carousel-photo-frame"
           src={photo.photoUrl}
           alt={photo.alt}
+          loading="eager"
           draggable="false"
         />
         <div className="lab-carousel-caption">
@@ -221,7 +240,13 @@ function TeamCarousel({ members }) {
   )
 }
 
-export default function InstitutionalHome({ onExplore, onLibrary, content }) {
+export default function InstitutionalHome({
+  onExplore,
+  onLibrary,
+  content,
+  photosLoading = false,
+  photosError = false,
+}) {
   useEffect(() => {
     const sections = document.querySelectorAll('.institutional-home .home-reveal')
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -253,7 +278,7 @@ export default function InstitutionalHome({ onExplore, onLibrary, content }) {
             Um espaço de aprendizagem e experimentação, onde a curiosidade abre caminho
             para novas ideias.
           </p>
-          <LabCarousel photos={content.heroPhotos} />
+          <LabCarousel photos={content.heroPhotos} photosLoading={photosLoading} photosError={photosError} />
           <div className="home-actions">
             <a className="home-secondary-link" href="#sobre">
               Conheça o ESTEAMULAB <span aria-hidden="true">↓</span>

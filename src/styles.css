@@ -41,9 +41,9 @@ body {
 .auth-intro h1 { position:relative;z-index:1;max-width:540px;margin:1rem 0;font-size:clamp(2rem,4vw,3.25rem);font-weight:850;line-height:1.08;letter-spacing:-.045em; }
 .auth-intro h1 span { color:#c5eff0; }
 .auth-intro>p { position:relative;z-index:1;max-width:430px;color:#e1f1f4;font-size:1.02rem;line-height:1.7; }
-.auth-educator-reflection { position:relative;z-index:1;margin:1.5rem 0 0;padding-left:1rem;border-left:3px solid #c8e86b; }
-.auth-educator-reflection p { margin:0;color:#fff;font-size:.95rem;font-weight:650;line-height:1.5; }
-.auth-educator-reflection cite { display:block;margin-top:.4rem;color:#c5eff0;font-size:.76rem;font-style:normal; }
+.auth-educator-reflection { grid-column:1/-1;width:min(100%,760px);margin:0 auto;padding:.85rem 1.2rem;border:1px solid #e4eaf1;border-radius:16px;background:#ffffffd9;box-shadow:0 12px 30px #18344d0b;text-align:center; }
+.auth-educator-reflection p { margin:0;color:#34445a;font-size:.9rem;font-weight:650;line-height:1.5; }
+.auth-educator-reflection cite { display:block;margin-top:.35rem;color:#147a91;font-size:.76rem;font-style:normal; }
 .auth-steps { position:relative;z-index:1;display:flex;gap:1.2rem;flex-wrap:wrap;margin-top:2rem;color:#aee7dc;font-size:.72rem;letter-spacing:.05em; }
 .auth-steps b { display:block;color:#fff;font-size:.82rem;letter-spacing:0; }
 .auth-card { position:relative;z-index:2;border:1px solid #e4eaf1;border-radius:24px;box-shadow:0 24px 65px #18344d18; }
@@ -76,11 +76,22 @@ body {
 
 .loading-screen { display:flex;min-height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:1rem;background:radial-gradient(ellipse at 50% 35%,#e2f8f7,transparent 48%),#f5f7fb;color:#496175; }
 .loading-brand { display:flex;align-items:center;gap:10px;color:#173b67;letter-spacing:.11em; }
-.loading-logo { width:min(300px,70vw);height:auto;padding:12px 16px;border-radius:18px;background:#fff;box-shadow:0 15px 35px #18344d14; }
+.loading-logo { width:min(300px,70vw);height:auto;padding:12px 16px;border-radius:18px;background:#fff;box-shadow:0 15px 35px #18344d14;animation:loading-logo-float 3s ease-in-out infinite; }
 .loading-brand strong { font-size:1.15rem; }
-.loading-fallback-status { width:min(1100px,calc(100% - 2rem));margin:0 auto; }
 .loading-spinner { width:44px;height:44px;border:4px solid #d5e9e9;border-top-color:#ff9c42;border-right-color:#22b8cf;border-radius:50%;animation:brand-spin .8s linear infinite; }
 .loading-screen p { margin:0;font-size:.9rem; }
+.loading-reflection { width:min(680px,calc(100% - 2rem));margin:.35rem 0 0;text-align:center; }
+.loading-reflection p { color:#34445a;font-size:.95rem;font-weight:650;line-height:1.5; }
+.loading-reflection cite { display:block;margin-top:.3rem;color:#147a91;font-size:.78rem;font-style:normal; }
+@keyframes loading-logo-float {
+  0%,100% { transform:translateY(0);box-shadow:0 15px 35px #18344d14; }
+  50% { transform:translateY(-5px);box-shadow:0 20px 42px #168d9125; }
+}
+@keyframes loading-reflection-in {
+  from { opacity:0;transform:translateY(6px); }
+  to { opacity:1;transform:translateY(0); }
+}
+.loading-reflection { animation:loading-reflection-in .45s ease both; }
 @keyframes brand-spin { to { transform:rotate(360deg); } }
 
 /* Dá destaque aos códigos de retirada e devolução. */
@@ -733,6 +744,8 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
 .institutional-hero .lab-carousel-frame { aspect-ratio:16 / 9; }
 .lab-carousel-frame:hover { box-shadow:0 5px 16px #173b671a; }
 .lab-carousel-frame.is-dragging { cursor:grabbing; }
+.lab-carousel-loading { display:flex;align-items:center;justify-content:center;flex-direction:column;gap:.8rem;color:#496175;cursor:default;user-select:text; }
+.lab-carousel-loading>* { position:relative;z-index:2; }
 .lab-carousel-frame:after { position:absolute;z-index:1;inset:30% 0 0;background:linear-gradient(180deg,transparent,#102943d9);content:"";pointer-events:none; }
 .lab-carousel-photo-frame { position:absolute;inset:0; }
 .lab-carousel-image { animation:lab-photo-in .45s ease both; }
