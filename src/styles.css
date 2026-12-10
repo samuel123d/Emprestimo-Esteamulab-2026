@@ -685,22 +685,26 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
   place-items:center;
 }
 .scheduling-calendar {
+  display:flex;
   width:min(180px,100%);
+  height:145px;
   overflow:hidden;
   border:1px solid #d7e4e8;
   border-radius:10px;
   background:#fff;
-  box-shadow:0 10px 25px #173b6714;
+  box-shadow:0 6px 16px #173b6712;
   transform:rotate(-2deg);
-  transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s ease;
+  flex-direction:column;
+  transition:transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .25s ease;
 }
-.institutional-scheduling:hover .scheduling-calendar { transform:translateY(-4px) rotate(1deg);box-shadow:0 14px 30px #173b6720; }
+.institutional-scheduling:hover .scheduling-calendar { transform:translateY(-3px) rotate(1deg);box-shadow:0 9px 20px #173b6718; }
 .scheduling-calendar-header {
   display:flex;
   align-items:center;
-  gap:6px;
-  height:36px;
-  padding:0 11px;
+  flex:none;
+  gap:5px;
+  height:28px;
+  padding:0 10px;
   background:linear-gradient(100deg,#176e8a,#168d75);
 }
 .scheduling-calendar-header span {
@@ -713,11 +717,13 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
 .scheduling-calendar-grid {
   display:grid;
   grid-template-columns:repeat(3,1fr);
-  gap:7px;
-  padding:12px;
+  grid-template-rows:repeat(3,minmax(0,1fr));
+  flex:1;
+  gap:5px;
+  padding:6px 10px 8px;
 }
 .scheduling-calendar-grid span {
-  aspect-ratio:1;
+  min-height:0;
   border-radius:5px;
   background:#edf3f4;
   transition:transform .25s ease,background .25s ease;
@@ -731,11 +737,11 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
 }
 .scheduling-check {
   position:absolute;
-  right:calc(50% - 105px);
-  bottom:6px;
+  right:calc(50% - 90px);
+  bottom:4px;
   display:grid;
-  width:43px;
-  height:43px;
+  width:38px;
+  height:38px;
   place-items:center;
   border:3px solid #fff;
   border-radius:50%;
@@ -1026,6 +1032,22 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
   .loans-illustration svg,.loans-camera,.loans-camera-lens,.loans-camera-lens-center,.loans-camera-flash { transition:none; }
   .institutional-loans:hover .loans-illustration svg,.loans-page-illustration:hover svg,.institutional-loans:hover .loans-camera,.loans-page-illustration:hover .loans-camera { transform:none; }
   .institutional-loans:hover .loans-camera-lens,.institutional-loans:hover .loans-camera-lens-center,.institutional-loans:hover .loans-camera-flash,.loans-page-illustration:hover .loans-camera-lens,.loans-page-illustration:hover .loans-camera-lens-center,.loans-page-illustration:hover .loans-camera-flash { transform:none;filter:none; }
+}
+@media (max-width:767px) {
+  .institutional-home { background:#fff; }
+  .home-reveal { transform:translateY(8px);transition:opacity .35s ease,transform .35s ease; }
+  .institutional-instagram,.institutional-library,.institutional-loans,.institutional-scheduling,.institutional-location {
+    transition:transform .18s ease,border-color .18s ease;
+  }
+  .institutional-instagram:hover,.institutional-library:hover,.institutional-loans:hover,.institutional-scheduling:hover,.institutional-location:hover {
+    transform:translateY(-1px);
+    box-shadow:none;
+  }
+  .institutional-library::before,.institutional-loans::before,.institutional-scheduling::before,.institutional-location::before,
+  .scheduling-calendar-grid span.is-selected { animation:none; }
+  .scheduling-calendar { box-shadow:none;transition:transform .22s ease; }
+  .institutional-scheduling:hover .scheduling-calendar { box-shadow:none; }
+  .scheduling-check { box-shadow:none;transition:transform .22s ease; }
 }
 .library-cart-fab { position:fixed;right:1rem;bottom:calc(1rem + env(safe-area-inset-bottom, 0px));z-index:1040;display:grid;width:58px;height:58px;place-items:center;border:0;border-radius:50%;background:#173b67;color:#fff;box-shadow:0 6px 20px #173b6745;cursor:pointer;transition:transform .18s ease,background .18s ease,box-shadow .18s ease; }
 .library-cart-fab:hover { transform:translateY(-2px);background:#125c73;box-shadow:0 9px 24px #173b6755; }
