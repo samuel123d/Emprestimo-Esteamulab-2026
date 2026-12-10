@@ -243,6 +243,7 @@ function TeamCarousel({ members }) {
 export default function InstitutionalHome({
   onExplore,
   onLibrary,
+  onSchedule,
   content,
   photosLoading = false,
   photosError = false,
@@ -354,6 +355,32 @@ export default function InstitutionalHome({
           <p>{content.libraryText}</p>
           <button className="home-primary-button" type="button" onClick={onLibrary}>
             Conheça a biblioteca <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </section>
+
+      <section className="institutional-scheduling home-reveal" aria-labelledby="scheduling-title">
+        <div className="scheduling-illustration" aria-hidden="true">
+          <div className="scheduling-calendar">
+            <div className="scheduling-calendar-header">
+              <span />
+              <span />
+              <span />
+            </div>
+            <div className="scheduling-calendar-grid">
+              {Array.from({ length: 9 }, (_, index) => (
+                <span key={index} className={index === 5 ? 'is-selected' : ''} />
+              ))}
+            </div>
+          </div>
+          <span className="scheduling-check">✓</span>
+        </div>
+        <div className="scheduling-copy">
+          <span className="home-eyebrow">AGENDAMENTO</span>
+          <h2 id="scheduling-title">Agende sua próxima experiência no ESTEAMULAB.</h2>
+          <p>Escolha uma data disponível, selecione o tipo de oficina e envie sua solicitação para a equipe.</p>
+          <button className="home-primary-button" type="button" onClick={onSchedule}>
+            Acessar agendamento <span aria-hidden="true">→</span>
           </button>
         </div>
       </section>

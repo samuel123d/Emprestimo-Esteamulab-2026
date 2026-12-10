@@ -38,7 +38,7 @@ export default function Navbar({ profile, page, onNavigate, onLogout, unreadNoti
               Biblioteca
             </button>
             <button className={`site-nav-link ${page === 'workshops' ? 'active' : ''}`} type="button" onClick={() => navigate('workshops')} aria-current={page === 'workshops' ? 'page' : undefined}>
-              Oficinas
+              Agendamento
             </button>
             {!profile && (
               <button className={`site-nav-link site-nav-auth ${page === 'auth' ? 'active' : ''}`} type="button" onClick={() => navigate('auth')} aria-current={page === 'auth' ? 'page' : undefined}>

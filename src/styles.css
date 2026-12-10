@@ -646,6 +646,125 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
 .institutional-library::before { background-image:linear-gradient(180deg,#2d987e 0%,#176e8a 48%,#132f55 100%);animation-delay:-2.6s; }
 .institutional-location::before { background-image:linear-gradient(180deg,#176e8a 0%,#132f55 48%,#2d987e 100%);animation-delay:-5.3s; }
 .institutional-library>*,.institutional-loans>*,.institutional-location>* { position:relative;z-index:2; }
+ 
+.institutional-scheduling {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(210px,.7fr) minmax(0,1.3fr);
+  align-items: center;
+  gap: clamp(2rem,5vw,4rem);
+  overflow: hidden;
+  margin: 2.5rem 0;
+  padding: clamp(2rem,4vw,3rem);
+  border: 1px solid #e1eaf0;
+  border-radius: 8px;
+  background: #f7f9fa;
+  transition: transform .22s ease,box-shadow .22s ease,border-color .22s ease;
+  isolation: isolate;
+}
+.institutional-scheduling::before {
+  position:absolute;
+  z-index:1;
+  top:0;
+  bottom:0;
+  left:0;
+  width:4px;
+  border-radius:8px 0 0 8px;
+  background:linear-gradient(180deg,#e6913b 0%,#176e8a 48%,#168d75 100%);
+  background-size:100% 220%;
+  animation:home-card-accent 8s ease-in-out infinite;
+  content:"";
+  pointer-events:none;
+}
+.institutional-scheduling>* { position:relative;z-index:2; }
+.institutional-scheduling:hover { transform:translateY(-2px);border-color:#cddde3;box-shadow:0 7px 20px #173b6712; }
+.scheduling-illustration {
+  position:relative;
+  display:grid;
+  min-height:145px;
+  place-items:center;
+}
+.scheduling-calendar {
+  width:min(180px,100%);
+  overflow:hidden;
+  border:1px solid #d7e4e8;
+  border-radius:10px;
+  background:#fff;
+  box-shadow:0 10px 25px #173b6714;
+  transform:rotate(-2deg);
+  transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .35s ease;
+}
+.institutional-scheduling:hover .scheduling-calendar { transform:translateY(-4px) rotate(1deg);box-shadow:0 14px 30px #173b6720; }
+.scheduling-calendar-header {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  height:36px;
+  padding:0 11px;
+  background:linear-gradient(100deg,#176e8a,#168d75);
+}
+.scheduling-calendar-header span {
+  display:block;
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:#ffffffb8;
+}
+.scheduling-calendar-grid {
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:7px;
+  padding:12px;
+}
+.scheduling-calendar-grid span {
+  aspect-ratio:1;
+  border-radius:5px;
+  background:#edf3f4;
+  transition:transform .25s ease,background .25s ease;
+}
+.institutional-scheduling:hover .scheduling-calendar-grid span:nth-child(2n) { transform:translateY(-3px); }
+.institutional-scheduling:hover .scheduling-calendar-grid span:nth-child(3n) { transform:translateY(3px); }
+.scheduling-calendar-grid span.is-selected {
+  background:#e6913b;
+  box-shadow:0 0 0 3px #fff0d9;
+  animation:scheduling-pulse 2s ease-in-out infinite;
+}
+.scheduling-check {
+  position:absolute;
+  right:calc(50% - 105px);
+  bottom:6px;
+  display:grid;
+  width:43px;
+  height:43px;
+  place-items:center;
+  border:3px solid #fff;
+  border-radius:50%;
+  background:#168d75;
+  color:#fff;
+  font-size:1.15rem;
+  font-weight:900;
+  box-shadow:0 8px 18px #168d7538;
+  transition:transform .35s cubic-bezier(.2,.8,.2,1);
+}
+.institutional-scheduling:hover .scheduling-check { transform:scale(1.12) rotate(8deg); }
+.scheduling-copy h2 {
+  margin:.7rem 0;
+  color:#173b67;
+  font-size:clamp(1.8rem,3.4vw,2.65rem);
+  font-weight:700;
+  line-height:1.16;
+  letter-spacing:-.025em;
+}
+.scheduling-copy p {
+  margin:.7rem 0 1.15rem;
+  color:#687b8f;
+  font-size:.95rem;
+  line-height:1.75;
+}
+@keyframes scheduling-pulse {
+  0%,100% { box-shadow:0 0 0 3px #fff0d9; }
+  50% { box-shadow:0 0 0 7px #fff0d9; }
+}
 @keyframes home-card-accent {
   0%,100% { background-position:0 0; }
   50% { background-position:0 100%; }
@@ -728,6 +847,7 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
 }
 @media (max-width:767px) {
   .institutional-library,.institutional-loans { grid-template-columns:140px minmax(0,1fr);gap:1.2rem; }
+  .institutional-scheduling { grid-template-columns:140px minmax(0,1fr);gap:1.2rem; }
   .institutional-location { grid-template-columns:1fr; }
   .location-map { height:260px; }
   .library-illustration { min-height:135px; }
@@ -738,6 +858,8 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
   .institutional-instagram { grid-template-columns:auto minmax(0,1fr); }
   .instagram-button { grid-column:2; }
   .institutional-library,.institutional-loans { grid-template-columns:1fr;gap:1rem; }
+  .institutional-scheduling { grid-template-columns:1fr;gap:1rem;margin:1.7rem 0;padding:1.3rem; }
+  .scheduling-illustration { min-height:150px; }
   .institutional-location { gap:1rem;padding:1rem; }
   .location-map { height:230px; }
   .library-illustration { min-height:120px; }
@@ -894,9 +1016,11 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
   .lab-carousel-image,.team-member-image { animation:none; }
   .home-primary-button,.home-pillar-card,.lab-carousel-frame { transition:none; }
   .home-primary-button:hover,.home-pillar-card:hover { transform:none;box-shadow:none; }
-  .institutional-instagram,.institutional-library,.institutional-loans,.institutional-location { transition:none; }
-  .institutional-instagram:hover,.institutional-library:hover,.institutional-loans:hover,.institutional-location:hover { transform:none;box-shadow:none; }
-  .institutional-library::before,.institutional-loans::before,.institutional-location::before { animation:none; }
+  .institutional-instagram,.institutional-library,.institutional-loans,.institutional-scheduling,.institutional-location { transition:none; }
+  .institutional-instagram:hover,.institutional-library:hover,.institutional-loans:hover,.institutional-scheduling:hover,.institutional-location:hover { transform:none;box-shadow:none; }
+  .institutional-library::before,.institutional-loans::before,.institutional-scheduling::before,.institutional-location::before { animation:none; }
+  .scheduling-calendar,.scheduling-check,.scheduling-calendar-grid span { transition:none; }
+  .scheduling-calendar-grid span.is-selected { animation:none; }
   .library-book { transition:none; }
   .library-illustration:hover .library-book { animation:none; }
   .loans-illustration svg,.loans-camera,.loans-camera-lens,.loans-camera-lens-center,.loans-camera-flash { transition:none; }

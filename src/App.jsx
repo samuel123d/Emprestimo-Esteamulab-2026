@@ -453,6 +453,7 @@ export default function App() {
         <InstitutionalHome
           onExplore={() => navigate('loans')}
           onLibrary={() => navigate('library')}
+          onSchedule={() => navigate('workshops')}
           content={siteContent}
           photosLoading={siteContentLoading}
           photosError={Boolean(siteContentIssue)}
