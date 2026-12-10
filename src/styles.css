@@ -827,6 +827,10 @@ button[data-tooltip]:hover:after,button[data-tooltip]:focus-visible:after,.item-
 .admin-user-avatar { width:48px;height:48px;flex:none;border-radius:50%;object-fit:cover;background:#edf3f6; }
 .admin-user-identity,.admin-user-status { display:grid;gap:.15rem;min-width:0; }
 .admin-user-identity { flex:1; }
+.admin-user-loan-periods { display:grid;gap:.35rem;margin-top:.7rem;padding:.65rem .75rem;border-radius:9px;background:#f5f8fa;color:#344d68;font-size:.85rem; }
+.admin-user-loan-periods ul { display:grid;gap:.35rem;margin:0;padding:0;list-style:none; }
+.admin-user-loan-periods li { display:grid;gap:.1rem; }
+.admin-user-loan-periods li span:last-child { color:#718096;font-size:.78rem; }
 .admin-user-identity strong { overflow:hidden;color:#173b67;text-overflow:ellipsis; }
 .admin-user-identity span,.admin-user-status span { overflow-wrap:anywhere;color:#718096;font-size:.8rem; }
 .admin-user-status { flex:none;text-align:right; }

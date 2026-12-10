@@ -31,27 +31,44 @@ service cloud.firestore {
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'createdAt']);
       allow update: if signedIn()
-        && (request.auth.uid == userId || isAdmin())
         && request.resource.data.role == resource.data.role
         && request.resource.data.email == resource.data.email
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['name', 'phone', 'photoUrl', 'privacyConsent'])
-        && (!('name' in request.resource.data)
-          || (request.resource.data.name is string
-            && request.resource.data.name.size() <= 150))
-        && (!('phone' in request.resource.data)
-          || (request.resource.data.phone is string
-            && request.resource.data.phone.size() <= 30))
-        && (!('photoUrl' in request.resource.data)
-          || (request.resource.data.photoUrl is string
-            && request.resource.data.photoUrl.size() <= 1000000))
-        && (!('privacyConsent' in request.resource.data)
-          || (request.resource.data.privacyConsent is map
-            && request.resource.data.privacyConsent.keys()
-              .hasOnly(['version', 'analytics', 'updatedAt'])
-            && request.resource.data.privacyConsent.version is string
-            && request.resource.data.privacyConsent.analytics is bool
-            && request.resource.data.privacyConsent.updatedAt is timestamp));
+        && (
+          ((request.auth.uid == userId || isAdmin())
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['name', 'phone', 'photoUrl', 'privacyConsent'])
+            && (!('name' in request.resource.data)
+              || (request.resource.data.name is string
+                && request.resource.data.name.size() <= 150))
+            && (!('phone' in request.resource.data)
+              || (request.resource.data.phone is string
+                && request.resource.data.phone.size() <= 30))
+            && (!('photoUrl' in request.resource.data)
+              || (request.resource.data.photoUrl is string
+                && request.resource.data.photoUrl.size() <= 1000000))
+            && (!('privacyConsent' in request.resource.data)
+              || (request.resource.data.privacyConsent is map
+                && request.resource.data.privacyConsent.keys()
+                  .hasOnly(['version', 'analytics', 'updatedAt'])
+                && request.resource.data.privacyConsent.version is string
+                && request.resource.data.privacyConsent.analytics is bool
+                && request.resource.data.privacyConsent.updatedAt is timestamp)))
+          || (isAdmin()
+            && resource.data.role == 'user'
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['moderationWarningCount', 'borrowingRestrictions'])
+            && (!('moderationWarningCount' in request.resource.data)
+              || (request.resource.data.moderationWarningCount is int
+                && request.resource.data.moderationWarningCount >= 0))
+            && (!('borrowingRestrictions' in request.resource.data)
+              || (request.resource.data.borrowingRestrictions is map
+                && request.resource.data.borrowingRestrictions.keys()
+                  .hasOnly(['productsUntil', 'booksUntil'])
+                && (!('productsUntil' in request.resource.data.borrowingRestrictions)
+                  || request.resource.data.borrowingRestrictions.productsUntil is timestamp)
+                && (!('booksUntil' in request.resource.data.borrowingRestrictions)
+                  || request.resource.data.borrowingRestrictions.booksUntil is timestamp))))
+        );
       allow delete: if false;
     }
 
@@ -326,7 +343,9 @@ service cloud.firestore {
             && request.resource.data.type == 'moderation'
             && request.resource.data.title in [
               'Mensagem do administrador',
-              'Advertência do ESTEAMULAB'
+              'Advertência do ESTEAMULAB',
+              'Suspensão temporária de empréstimos',
+              'Suspensão removida'
             ]
             && request.resource.data.message.size() >= 2
             && request.resource.data.message.size() <= 1000

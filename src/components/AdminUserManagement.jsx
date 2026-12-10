@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { firestore } from '../services/firebase.js'
 import { subscribeToPresence } from '../services/presenceService.js'
@@ -34,6 +34,15 @@ function dateValue(value) {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+function formatLoanDate(value) {
+  if (!value) return '—'
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-')
+    return `${day}/${month}/${year}`
+  }
+  return dateValue(value)?.toLocaleDateString('pt-BR') || '—'
+}
+
 function todayInSaoPaulo() {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo',
@@ -59,6 +68,8 @@ export default function AdminUserManagement({ users, loans, bookLoans, items, bo
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState(null)
   const [action, setAction] = useState('message')
+  const actionFormRef = useRef(null)
+  const messageInputRef = useRef(null)
   const [message, setMessage] = useState('')
   const [scope, setScope] = useState('both')
   const [durationDays, setDurationDays] = useState(7)
@@ -86,6 +97,14 @@ export default function AdminUserManagement({ users, loans, bookLoans, items, bo
   }, error => {
     setPolicyError(`Não foi possível carregar a política de atraso: ${error.message}`)
   }), [])
+
+  useEffect(() => {
+    if (!selected) return
+    actionFormRef.current?.scrollIntoView({behavior: 'smooth', block: 'center'})
+    if (action === 'message' || action === 'warn') {
+      messageInputRef.current?.focus({preventScroll: true})
+    }
+  }, [action, selected])
 
   const userAccounts = useMemo(
     () => users.filter(user => user.role === 'user'),
@@ -182,23 +201,37 @@ export default function AdminUserManagement({ users, loans, bookLoans, items, bo
     setSubmitting(true)
     setActionError('')
     try {
-      if (action === 'message' || action === 'warn') {
-        await sendUserNotification({userId: selected.id, action, message})
+      if (['message', 'warn', 'block', 'unblock'].includes(action)) {
+        await sendUserNotification({
+          userId: selected.id,
+          action,
+          message,
+          scope,
+          durationDays: Number(durationDays),
+        })
       } else {
         await manageUserAccount({
           userId: selected.id,
           action,
-          ...(action === 'block' ? {scope, durationDays: Number(durationDays)} : {}),
         })
       }
       toast(action === 'deactivate'
         ? 'A conta foi desativada sem apagar o histórico.'
         : action === 'reactivate'
           ? 'A conta foi reativada.'
-          : 'A notificação foi enviada.')
+          : action === 'warn'
+            ? 'Advertência registrada. A cada 3 advertências, a suspensão configurada é aplicada automaticamente.'
+            : action === 'block'
+              ? 'Suspensão de empréstimos aplicada.'
+              : action === 'unblock'
+                ? 'Suspensão de empréstimos removida.'
+                : 'A mensagem foi enviada.')
       setSelected(null)
     } catch (error) {
-      setActionError(`Não foi possível concluir a ação: ${error.message}`)
+      const detail = error.code === 'permission-denied'
+        ? 'O Firestore recusou a ação. Publique as regras atualizadas de firestore.rules e confirme que sua conta tem role "admin" no documento /users/{UID}.'
+        : error.message
+      setActionError(`Não foi possível concluir a ação: ${detail}`)
     } finally {
       setSubmitting(false)
     }
@@ -342,9 +375,9 @@ export default function AdminUserManagement({ users, loans, bookLoans, items, bo
 
       {actionError && !selected && <div className="alert alert-danger" role="alert">{actionError}</div>}
       {selected && (
-        <form className="admin-user-action site-admin-card" onSubmit={submitAction}>
+        <form ref={actionFormRef} className="admin-user-action site-admin-card" onSubmit={submitAction}>
           <div className="site-admin-card-heading">
-            <h3>{action === 'message' ? 'Enviar mensagem' : action === 'warn' ? 'Registrar advertência' : action === 'block' ? 'Suspender empréstimos' : action === 'deactivate' ? 'Desativar conta' : 'Reativar conta'} — {selected.name || selected.email}</h3>
+            <h3>{action === 'message' ? 'Enviar mensagem' : action === 'warn' ? 'Registrar advertência' : action === 'block' ? 'Suspender empréstimos' : action === 'unblock' ? 'Desbanir empréstimos' : action === 'deactivate' ? 'Desativar conta' : 'Reativar conta'} — {selected.name || selected.email}</h3>
             <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setSelected(null)}>Cancelar</button>
           </div>
           {actionError && <div className="alert alert-danger" role="alert">{actionError}</div>}
@@ -352,25 +385,31 @@ export default function AdminUserManagement({ users, loans, bookLoans, items, bo
             <label className="form-label" htmlFor="admin-user-message">Mensagem enviada para a central de notificações</label>
           )}
           {(action === 'message' || action === 'warn') && (
-            <textarea id="admin-user-message" className="form-control" rows="3" maxLength="1000" required value={message} onChange={event => setMessage(event.target.value)} />
+            <textarea ref={messageInputRef} id="admin-user-message" className="form-control" rows="3" maxLength="1000" required value={message} onChange={event => setMessage(event.target.value)} />
           )}
-          {action === 'block' && (
+          {action === 'warn' && (
+            <p className="text-muted">A cada 3 advertências, os novos empréstimos do tipo selecionado serão suspensos pelo período definido abaixo. A contagem continua após o desbanimento.</p>
+          )}
+          {['warn', 'block', 'unblock'].includes(action) && (
             <div className="admin-action-fields">
               <label>Tipo de empréstimo
                 <select className="form-select" value={scope} onChange={event => setScope(event.target.value)}>
-                  <option value="products">Produtos</option>
+                  <option value="products">Empréstimos de produtos</option>
                   <option value="books">Livros</option>
                   <option value="both">Produtos e livros</option>
                 </select>
               </label>
-              <label>Duração (dias)
-                <input className="form-control" type="number" min="1" max="365" value={durationDays} onChange={event => setDurationDays(event.target.value)} />
-              </label>
+              {action !== 'unblock' && (
+                <label>{action === 'warn' ? 'Duração da suspensão ao completar 3 (dias)' : 'Duração (dias)'}
+                  <input className="form-control" type="number" min="1" max="365" value={durationDays} onChange={event => setDurationDays(event.target.value)} />
+                </label>
+              )}
             </div>
           )}
+          {action === 'unblock' && <p>Remove a suspensão somente do tipo selecionado. O histórico de advertências será mantido.</p>}
           {action === 'deactivate' && <p>A pessoa perderá acesso aos recursos do usuário, mas seus dados e empréstimos serão preservados.</p>}
           <button className={`btn ${action === 'deactivate' ? 'btn-danger' : 'btn-primary'} mt-3`} type="submit" disabled={submitting}>
-            {submitting ? 'Processando...' : 'Confirmar'}
+            {submitting ? 'Processando...' : action === 'message' ? 'Enviar mensagem' : action === 'warn' ? 'Registrar advertência' : 'Confirmar'}
           </button>
         </form>
       )}
@@ -390,6 +429,10 @@ export default function AdminUserManagement({ users, loans, bookLoans, items, bo
               ? [`${label} até ${until.toLocaleDateString('pt-BR')}`]
               : []
           })
+          const userHistory = historyByUser.get(user.id) || []
+          const currentLoanPeriods = userHistory.filter(loan =>
+            loan.status === 'reservado' || loan.status === 'emprestado',
+          )
           return (
             <article className="admin-user-card site-admin-card" key={user.id}>
               <div className="admin-user-summary">
@@ -403,30 +446,45 @@ export default function AdminUserManagement({ users, loans, bookLoans, items, bo
                   <span className={`admin-online-indicator ${online ? 'is-online' : ''}`}>{online ? 'Online' : 'Offline'}</span>
                   <span className={disabled ? 'text-danger' : 'text-success'}>{disabled ? 'Conta desativada' : 'Conta ativa'}</span>
                   <span>{overdueByUser[user.id] || 0} empréstimo(s) atrasado(s)</span>
+                  <span>{user.moderationWarningCount || 0} advertência(s)</span>
                   {activeRestrictions.length > 0 && <span className="text-danger">Suspensão: {activeRestrictions.join(' · ')}</span>}
                 </div>
+              </div>
+              <div className="admin-user-loan-periods">
+                <strong>Períodos de empréstimos atuais</strong>
+                {currentLoanPeriods.length ? (
+                  <ul>
+                    {currentLoanPeriods.map(loan => (
+                      <li key={`${loan.type}-${loan.id}`}>
+                        <span>{loan.itemLabel} · {loan.type === 'book' ? 'Livro' : 'Produto'} · {loan.status}</span>
+                        <span>{formatLoanDate(loan.inicio || loan.criado)} a {formatLoanDate(loan.devolucao)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <span className="text-muted">Nenhuma reserva ou empréstimo em andamento.</span>}
               </div>
               <div className="admin-user-actions">
                 <button className="btn btn-outline-primary btn-sm" type="button" onClick={() => openAction(user, 'message')}>Mensagem</button>
                 <button className="btn btn-outline-warning btn-sm" type="button" onClick={() => openAction(user, 'warn')}>Advertir</button>
                 <button className="btn btn-outline-danger btn-sm" type="button" onClick={() => openAction(user, 'block')}>Suspender empréstimos</button>
+                {activeRestrictions.length > 0 && <button className="btn btn-outline-success btn-sm" type="button" onClick={() => openAction(user, 'unblock')}>Desbanir empréstimos</button>}
                 <button className={`btn btn-sm ${disabled ? 'btn-outline-success' : 'btn-outline-dark'}`} type="button" onClick={() => openAction(user, disabled ? 'reactivate' : 'deactivate')}>
                   {disabled ? 'Reativar' : 'Desativar conta'}
                 </button>
               </div>
               <details className="admin-user-history">
                 <summary>
-                  Histórico integrado: {(historyByUser.get(user.id) || []).length} registro(s) ·
-                  Produtos: {formatLoanUsage((historyByUser.get(user.id) || [])
+                  Histórico integrado: {userHistory.length} registro(s) ·
+                  Produtos: {formatLoanUsage(userHistory
                     .filter(loan => loan.type === 'product')
                     .reduce((total, loan) => total + loan.duration, 0))} ·
-                  Livros: {formatLoanUsage((historyByUser.get(user.id) || [])
+                  Livros: {formatLoanUsage(userHistory
                     .filter(loan => loan.type === 'book')
                     .reduce((total, loan) => total + loan.duration, 0))}
                 </summary>
-                {(historyByUser.get(user.id) || []).length ? (
+                {userHistory.length ? (
                   <ul className="admin-history-list">
-                    {(historyByUser.get(user.id) || []).map(loan => (
+                    {userHistory.map(loan => (
                       <li key={`${loan.type}-${loan.id}`}>
                         <div>
                           <strong>{loan.itemLabel}</strong>
