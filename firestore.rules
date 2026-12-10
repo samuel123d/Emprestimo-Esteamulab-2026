@@ -12,6 +12,17 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
+    function canBorrow(restrictionField) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'user'
+        && (!('accountStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'active')
+        && (!('borrowingRestrictions' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+          || !(restrictionField in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.borrowingRestrictions)
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.borrowingRestrictions[restrictionField] <= request.time);
+    }
+
     match /users/{userId} {
       allow read: if isAdmin() || (signedIn() && request.auth.uid == userId);
       allow create: if signedIn()
@@ -23,7 +34,24 @@ service cloud.firestore {
         && (request.auth.uid == userId || isAdmin())
         && request.resource.data.role == resource.data.role
         && request.resource.data.email == resource.data.email
-        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'createdAt']);
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'phone', 'photoUrl', 'privacyConsent'])
+        && (!('name' in request.resource.data)
+          || (request.resource.data.name is string
+            && request.resource.data.name.size() <= 150))
+        && (!('phone' in request.resource.data)
+          || (request.resource.data.phone is string
+            && request.resource.data.phone.size() <= 30))
+        && (!('photoUrl' in request.resource.data)
+          || (request.resource.data.photoUrl is string
+            && request.resource.data.photoUrl.size() <= 1000000))
+        && (!('privacyConsent' in request.resource.data)
+          || (request.resource.data.privacyConsent is map
+            && request.resource.data.privacyConsent.keys()
+              .hasOnly(['version', 'analytics', 'updatedAt'])
+            && request.resource.data.privacyConsent.version is string
+            && request.resource.data.privacyConsent.analytics is bool
+            && request.resource.data.privacyConsent.updatedAt is timestamp));
       allow delete: if false;
     }
 
@@ -71,6 +99,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/books/$(request.resource.data.bookId))
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'user'
+        && canBorrow('booksUntil')
         && request.resource.data.nome == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
         && request.resource.data.contato == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.email
         && request.resource.data.inicio is string
@@ -102,6 +131,7 @@ service cloud.firestore {
           && request.resource.data.periods is list
           && request.resource.data.periods.size() <= 500)
         || (signedIn()
+          && canBorrow('booksUntil')
           && request.resource.data.keys().hasOnly(['periods', 'updatedAt'])
           && request.resource.data.periods is list
           && request.resource.data.periods.size() == 1
@@ -116,6 +146,7 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/bookLoans/$(request.resource.data.periods[0].loanId)).data.devolucao == request.resource.data.periods[0].devolucao);
       allow update: if isAdmin()
         || (signedIn()
+          && canBorrow('booksUntil')
           && request.resource.data.keys().hasOnly(['periods', 'updatedAt'])
           && request.resource.data.periods is list
           && request.resource.data.periods.size() == resource.data.periods.size() + 1
@@ -151,6 +182,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/items/$(request.resource.data.itemId))
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'user'
+        && canBorrow('productsUntil')
         && request.resource.data.nome == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
         && request.resource.data.contato == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.email
         && request.resource.data.inicio is string
@@ -182,6 +214,7 @@ service cloud.firestore {
           && request.resource.data.periods is list
           && request.resource.data.periods.size() <= 500
         || (signedIn()
+          && canBorrow('productsUntil')
           && request.resource.data.keys().hasOnly(['periods', 'updatedAt'])
           && request.resource.data.periods is list
           && request.resource.data.periods.size() == 1
@@ -196,6 +229,7 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/loans/$(request.resource.data.periods[0].loanId)).data.devolucao == request.resource.data.periods[0].devolucao);
       allow update: if isAdmin()
         || (signedIn()
+          && canBorrow('productsUntil')
           && request.resource.data.keys().hasOnly(['periods', 'updatedAt'])
           && request.resource.data.periods is list
           && request.resource.data.periods.size() == resource.data.periods.size() + 1
@@ -269,6 +303,65 @@ service cloud.firestore {
 
     match /workshopSettings/{settingsId} {
       allow read: if settingsId == 'schedule';
+      allow write: if false;
+    }
+
+    match /userNotifications/{notificationId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if (isAdmin()
+          || (signedIn() && request.resource.data.userId == request.auth.uid))
+        && request.resource.data.keys().hasOnly([
+          'userId', 'type', 'title', 'message', 'read', 'createdAt'
+        ])
+        && request.resource.data.userId is string
+        && request.resource.data.message is string
+        && request.resource.data.read == false
+        && request.resource.data.createdAt is timestamp
+        && (
+          (request.resource.data.type == 'announcement'
+            && request.resource.data.title == 'Novidades no ESTEAMULAB'
+            && request.resource.data.message.size() <= 2000)
+          || (isAdmin()
+            && request.resource.data.type == 'moderation'
+            && request.resource.data.title in [
+              'Mensagem do administrador',
+              'Advertência do ESTEAMULAB'
+            ]
+            && request.resource.data.message.size() >= 2
+            && request.resource.data.message.size() <= 1000
+            && exists(/databases/$(database)/documents/users/$(request.resource.data.userId))
+            && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role == 'user')
+        );
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && request.resource.data.read is bool;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /userPresence/{userId} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == userId);
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['online', 'lastSeen'])
+        && request.resource.data.online is bool
+        && request.resource.data.lastSeen is timestamp;
+      allow delete: if false;
+    }
+
+    match /moderationSettings/{settingId} {
+      allow read: if isAdmin() && settingId == 'overduePolicy';
+      allow write: if false;
+    }
+
+    match /platformUpdateEmailDeliveries/{userId} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == userId);
+      allow write: if false;
+    }
+
+    match /profileCompletionEmailDeliveries/{userId} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == userId);
       allow write: if false;
     }
   }

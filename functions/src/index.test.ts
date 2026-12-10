@@ -29,8 +29,13 @@ vi.mock("nodemailer", () => ({default: {createTransport: vi.fn()}}));
 import {
   generateCode,
   dateInSaoPaulo,
+  isWorkshopDurationAllowed,
   isWorkshopOfferingAvailable,
+  isWorkshopParticipantCountAllowed,
   isWorkshopSlotAllowed,
+  isBorrowingAllowed,
+  isUserProfileComplete,
+  normalizeOverduePolicy,
   workshopTimesOverlap,
 } from "./index.js";
 
@@ -79,6 +84,40 @@ describe("workshop schedule validation", () => {
     expect(isWorkshopSlotAllowed("2026-12-13", "13:00", "14:00", settings)).toBe(false);
   });
 
+  describe("borrowing restrictions", () => {
+    it("allows unrestricted and expired restrictions but blocks active ones and disabled accounts", () => {
+      const now = Date.now();
+      expect(isBorrowingAllowed({}, "productsUntil", now)).toBe(true);
+      expect(isBorrowingAllowed({
+        borrowingRestrictions: {
+          productsUntil: {toMillis: () => now - 1},
+        },
+      }, "productsUntil", now)).toBe(true);
+      expect(isBorrowingAllowed({
+        borrowingRestrictions: {
+          productsUntil: {toMillis: () => now + 1},
+        },
+      }, "productsUntil", now)).toBe(false);
+      expect(isBorrowingAllowed({accountStatus: "disabled"}, "booksUntil", now))
+        .toBe(false);
+    });
+
+    it("keeps the suspension threshold later than the warning threshold", () => {
+      const policy = normalizeOverduePolicy({warnAfterDays: 30});
+      expect(policy.warnAfterDays).toBe(30);
+      expect(policy.blockAfterDays).toBe(31);
+    });
+  });
+
+  describe("user profile completion", () => {
+    it("requires a full name and a valid phone number", () => {
+      expect(isUserProfileComplete({name: "Ana Silva", phone: "(84) 99999-1234"})).toBe(true);
+      expect(isUserProfileComplete({name: "Ana", phone: "(84) 99999-1234"})).toBe(false);
+      expect(isUserProfileComplete({name: "Ana Silva", phone: "12345"})).toBe(false);
+      expect(isUserProfileComplete({name: "Ana Silva"})).toBe(false);
+    });
+  });
+
   it("só permite sábado à tarde e respeita datas bloqueadas", () => {
     expect(isWorkshopSlotAllowed("2026-12-12", "12:00", "13:00", settings)).toBe(false);
     expect(isWorkshopSlotAllowed("2026-12-12", "13:00", "14:00", settings)).toBe(true);
@@ -97,5 +136,23 @@ describe("workshop schedule validation", () => {
     expect(isWorkshopOfferingAvailable("Robótica", settings)).toBe(true);
     expect(isWorkshopOfferingAvailable("robótica", settings)).toBe(true);
     expect(isWorkshopOfferingAvailable("Música", settings)).toBe(false);
+    expect(isWorkshopOfferingAvailable("Apresentação do espaço", settings)).toBe(true);
+  });
+
+  it("exige no mínimo 2 horas nas oficinas e aceita apresentação de 1 a 2 horas", () => {
+    expect(isWorkshopDurationAllowed("Robótica", "09:00", "10:59")).toBe(false);
+    expect(isWorkshopDurationAllowed("Robótica", "09:00", "11:00")).toBe(true);
+    expect(isWorkshopDurationAllowed("Robótica", "09:00", "13:00")).toBe(true);
+    expect(isWorkshopDurationAllowed("Apresentação do espaço", "09:00", "10:00")).toBe(true);
+    expect(isWorkshopDurationAllowed("Apresentação do espaço", "09:00", "10:30")).toBe(true);
+    expect(isWorkshopDurationAllowed("Apresentação do espaço", "09:00", "11:00")).toBe(true);
+    expect(isWorkshopDurationAllowed("Apresentação do espaço", "09:00", "11:01")).toBe(false);
+  });
+
+  it("limita a quantidade de participantes entre 1 e 40", () => {
+    expect(isWorkshopParticipantCountAllowed(1)).toBe(true);
+    expect(isWorkshopParticipantCountAllowed(40)).toBe(true);
+    expect(isWorkshopParticipantCountAllowed(41)).toBe(false);
+    expect(isWorkshopParticipantCountAllowed(1.5)).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import Photo from './Photo.jsx'
 
-export default function Navbar({ profile, page, onNavigate, onLogout }) {
+export default function Navbar({ profile, page, onNavigate, onLogout, unreadNotifications = 0 }) {
   const [menuOpen, setMenuOpen] = useState(false)
 
   function navigate(destination) {
@@ -44,6 +45,21 @@ export default function Navbar({ profile, page, onNavigate, onLogout }) {
                 Login / Cadastre-se
               </button>
             )}
+            {profile && (
+              <button className={`site-nav-link ${page === 'profile' ? 'active' : ''}`} type="button" onClick={() => navigate('profile')} aria-current={page === 'profile' ? 'page' : undefined}>
+                Meu perfil
+              </button>
+            )}
+            {profile && (
+              <button className={`site-nav-link ${page === 'notifications' ? 'active' : ''}`} type="button" onClick={() => navigate('notifications')} aria-current={page === 'notifications' ? 'page' : undefined}>
+                Notificações
+                {unreadNotifications > 0 && (
+                  <span className="notification-nav-count" aria-label={`${unreadNotifications} não lidas`}>
+                    {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                  </span>
+                )}
+              </button>
+            )}
             {profile?.role === 'admin' && (
               <button className={`site-nav-link ${page === 'site-admin' ? 'active' : ''}`} type="button" onClick={() => navigate('site-admin')} aria-current={page === 'site-admin' ? 'page' : undefined}>
                 Gerenciar site
@@ -52,6 +68,12 @@ export default function Navbar({ profile, page, onNavigate, onLogout }) {
           </div>
           {profile && (
             <span className="text-white-50 small d-flex align-items-center gap-3 site-nav-profile">
+              <Photo
+                src={profile.photoUrl}
+                alt=""
+                className="site-nav-avatar"
+                wrapperClassName="site-nav-avatar-frame"
+              />
               <span>{profile.nome} ({profile.role === 'admin' ? 'administrador' : 'usuário'})</span>
               <button className="btn btn-sm btn-outline-light" onClick={onLogout}>Sair</button>
             </span>

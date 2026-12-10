@@ -12,7 +12,7 @@ function CollaboratorAvatar() {
   )
 }
 
-export default function Footer({ profile, showPartners = false }) {
+export default function Footer({ profile, showPartners = false, onManageCookies }) {
   return (
     <>
       {(profile || showPartners) && (
@@ -66,6 +66,9 @@ export default function Footer({ profile, showPartners = false }) {
           </svg>
           Fale conosco pelo Instagram
         </a>
+        <div className="footer-cookie-links">
+          <button type="button" onClick={onManageCookies}>Preferências de cookies</button>
+        </div>
         <span className="footer-copyright">© {new Date().getFullYear()} ESTEAMULAB · Direitos reservados ao <a href="https://www.instagram.com/esteamulab/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}>ESTEAMULAB</a> e a <a className="footer-creator-trigger" href="https://samuel123d.github.io/" target="_blank" rel="noopener noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}>Samuel Anderson</a>.</span>
         <span className="footer-tagline">Um espaço para pensar, criar e inovar.</span>
       </footer>

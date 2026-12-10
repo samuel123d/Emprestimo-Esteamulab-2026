@@ -32,9 +32,11 @@ Configure as variáveis do Firebase copiando `.env.example` para `.env.local` e 
 VITE_FIREBASE_API_KEY=...
 VITE_FIREBASE_AUTH_DOMAIN=...
 VITE_FIREBASE_PROJECT_ID=...
+VITE_FIREBASE_DATABASE_URL=https://emprestimo-2026-default-rtdb.firebaseio.com
 VITE_FIREBASE_MESSAGING_SENDER_ID=...
 VITE_FIREBASE_APP_ID=...
 VITE_FIREBASE_MEASUREMENT_ID=...
+VITE_APPS_SCRIPT_URL=...
 ```
 
 Inicie o servidor de desenvolvimento na porta **8080**:
@@ -49,7 +51,7 @@ Abra [http://localhost:8080](http://localhost:8080). Para usar o servidor Vite p
 
 Importe o repositório no Vercel usando a pasta raiz do projeto. O Vercel detecta Vite automaticamente; use `npm run build` como comando de build e `dist` como diretório de saída.
 
-Em **Project Settings → Environment Variables**, cadastre as variáveis `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID` e `VITE_FIREBASE_APP_ID` com os valores do app Web Firebase. `VITE_FIREBASE_MEASUREMENT_ID` é opcional. A configuração local em `.env.local` não é enviada ao repositório; depois de cadastrar ou alterar as variáveis no Vercel, faça um novo deploy para incorporá-las ao build.
+Em **Project Settings → Environment Variables**, cadastre as variáveis `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID` e `VITE_FIREBASE_APP_ID` com os valores do app Web Firebase. `VITE_FIREBASE_DATABASE_URL` usa por padrão a URL do Realtime Database deste projeto; defina-a apenas se a instância for diferente. `VITE_FIREBASE_MEASUREMENT_ID` e `VITE_APPS_SCRIPT_URL` também são opcionais; o código já usa a implantação atual do Apps Script quando a última variável não está definida. A configuração local em `.env.local` não é enviada ao repositório; depois de cadastrar ou alterar as variáveis no Vercel, faça um novo deploy para incorporá-las ao build.
 
 O componente `@vercel/analytics/react` está incluído no app. A coleta do Vercel Web Analytics exige que o site esteja publicado na Vercel e que Web Analytics esteja habilitado no projeto; a versão publicada somente no Firebase Hosting não envia dados para o painel do Vercel.
 
@@ -99,6 +101,12 @@ firebase deploy --only firestore:rules,storage --project emprestimo-2026
 
 As reservas e a verificação de conflitos usam transações do Firestore diretamente no navegador; esse fluxo não depende de Cloud Functions nem do plano Blaze. A coleção `itemAvailability` contém somente datas, status e identificadores opacos das reservas, sem nomes, contatos ou códigos. Depois de publicar as regras, um administrador deve entrar no painel uma vez para sincronizar as reservas já existentes. Administradores são identificados pelo campo `role: "admin"` no documento `users/{UID}`.
 
+### Presença em tempo real
+
+O painel usa o Realtime Database e `onDisconnect` para atualizar presença imediatamente e contar cada conta uma única vez, mesmo com várias abas abertas. Publique as regras com `firebase deploy --only database --project emprestimo-2026`. Para que somente administradores leiam a lista, as regras usam uma lista de UIDs no próprio RTDB: no Console Firebase, em **Realtime Database → Dados**, crie `/admins/{UID_DO_ADMIN}` com o valor `true` para cada administrador. Consulte o UID em Authentication → Users ou no ID do documento `users/{UID}` do Firestore. Cada novo administrador deve ser acrescentado manualmente; clientes não podem alterar essa lista. Usuários autenticados só podem gravar a própria presença.
+
+Depois, publique o novo frontend na Vercel. Para conferir o indicador, mantenha uma conta de usuário comum conectada ao site e abra o painel **Usuários** com a conta admin. A política do RTDB é deliberadamente restrita; se o admin não estiver em `/admins`, o painel exibirá erro de leitura de presença.
+
 ### Biblioteca e empréstimos de livros
 
 Com uma conta autenticada, abra **Biblioteca** no menu. Usuários podem adicionar vários títulos ao carrinho, reservar todos para o mesmo período e consultar seus códigos em **Meus livros emprestados**. Administradores têm painel com empréstimos ativos, atrasos, tempo com cada livro e ações de devolução para registros importados.
@@ -122,7 +130,7 @@ Se o documento ainda não existir, crie `users/{UID}` com os campos `name`, `ema
 
 ### Avisos de devolução por e-mail
 
-As Cloud Functions enviam avisos aos administradores quando alguém solicita uma oficina, quando uma solicitação de oficina é aprovada/recusada/cancelada, quando é criado um empréstimo de produto ou livro e quando seu status muda (retirada, devolução ou cancelamento). Os perfis administradores precisam ter `role: "admin"` e um e-mail válido no documento `users/{UID}`.
+As Cloud Functions enviam avisos aos administradores quando alguém solicita uma oficina, quando uma solicitação de oficina é aprovada/recusada/cancelada, quando é criado um empréstimo de produto ou livro e quando seu status muda (retirada, devolução ou cancelamento). Esses e-mails de eventos dependem de Cloud Functions e do plano Blaze; o Apps Script descrito abaixo substitui somente os comunicados de atualização e os lembretes de cadastro incompleto. Os perfis administradores precisam ter `role: "admin"` e um e-mail válido no documento `users/{UID}`.
 
 O envio usa Gmail SMTP no backend. Configure os segredos sem colocá-los no código ou no frontend:
 
@@ -134,7 +142,44 @@ firebase deploy --only functions,firestore:rules --project emprestimo-2026
 
 `SMTP_USER` é a conta remetente e `SMTP_APP_PASSWORD` é uma senha de app dessa conta. As notificações são tentadas novamente pelo Firebase em caso de falha temporária; o envio ainda depende de credenciais válidas e da disponibilidade/aceitação do Gmail.
 
-Na tela de empréstimos, **Abrir no Gmail** também pode preparar manualmente um lembrete para a pessoa que pegou um item. Na tela **Meus empréstimos**, o tempo restante é atualizado a cada segundo.
+Usuários com cadastro incompleto recebem um aviso no site e um e-mail de lembrete. No site, o botão **Meu perfil** permite corrigir os dados e adicionar uma foto; contas Google mostram automaticamente a foto associada à conta.
+
+Fotos de perfil enviadas são otimizadas no navegador e salvas como Data URL no documento do usuário, com limite compatível com o tamanho máximo de documento do Firestore.
+
+Um comunicado geral sobre as novidades é enviado uma única vez para cada conta comum ou administrativa; novas contas também recebem o comunicado ao entrar. Um administrador pode enviar ou completar a campanha pelo botão **Enviar comunicados pendentes** em **Gerenciar site**. O envio é deduplicado, limitado a 50 mensagens por solicitação e sujeito à cota diária do Google; repita a ação para continuar se houver mais contas. Qualquer conta com `role: "admin"` pode iniciar a campanha.
+
+#### Ativar os comunicados no plano Spark
+
+1. Abra o projeto Apps Script correspondente à implantação configurada no site, usando a conta Google institucional que deve aparecer como remetente.
+2. Substitua o conteúdo de `Code.gs` pelo arquivo [`apps-script/Code.gs`](./apps-script/Code.gs) e habilite a exibição do manifesto `appsscript.json`, substituindo-o pelo arquivo [`apps-script/appsscript.json`](./apps-script/appsscript.json).
+3. Salve e autorize os escopos de envio de e-mail e acesso externo. Em **Implantar → Gerenciar implantações**, edite a implantação Web App existente, selecione uma nova versão e publique-a com **Executar como: eu** e acesso **qualquer pessoa**. Se criar uma implantação nova, defina `VITE_APPS_SCRIPT_URL` no Vercel com a URL terminada em `/exec` e faça um novo deploy do site.
+4. Publique as regras atualizadas do Firestore com `firebase deploy --only firestore:rules --project emprestimo-2026`.
+
+O nome exibido será **ESTEAMULAB**; o endereço remetente será o da conta que autorizou e implantou o Apps Script. O endpoint não recebe senha: cada solicitação leva o token Firebase da sessão, e o Firestore valida o perfil e o papel administrativo. Como o navegador não pode ler a resposta do Apps Script, confira **Execuções** no editor Apps Script para confirmar os resultados ou erros. A política do Google Workspace pode impedir acesso público anônimo; nesse caso, o administrador do domínio precisa permitir esse tipo de implantação.
+
+Este caminho pelo Apps Script cobre o comunicado geral e os lembretes de cadastro. Avisos de empréstimos, oficinas, tarefas agendadas e ações administrativas por e-mail continuam dependendo das Cloud Functions e não serão ativados no plano Spark apenas com esta integração.
+
+O menu **Notificações** mostra o comunicado de atualização, avisos sobre solicitações de oficinas e mudanças nos empréstimos. A pessoa pode marcar avisos como lidos, apagá-los individualmente ou limpar todos os que já leu.
+
+### Administração de usuários e atrasos
+
+Em **Gerenciar site**, administradores acompanham a presença em tempo real, veem a contagem de contas online, pesquisam usuários e consultam seus empréstimos atrasados. O painel permite enviar mensagens e advertências para a central de notificações, suspender novos empréstimos de produtos, livros ou ambos por um período, e desativar/reativar contas sem excluir a autenticação nem o histórico. Mensagens e advertências são gravadas diretamente no Firestore e funcionam no Spark após publicar as regras. Para proteger a leitura da presença no Realtime Database, cadastre os UIDs administrativos em `/admins`, conforme a seção **Presença em tempo real**.
+
+A política automática pode ser ajustada no próprio painel. Por padrão, uma notificação de advertência é criada após 1 dia de atraso; após 7 dias, novos empréstimos são suspensos por 7 dias, com mais 7 dias por item atrasado adicional e limite de 30 dias. Cada aviso e penalidade é processado uma vez por empréstimo atrasado. A verificação é executada diariamente às 8h no fuso de São Paulo. A suspensão, desativação/reativação e rotina automática dependem de Cloud Functions; mensagens, advertências manuais e presença não.
+
+Publique as funções e regras atualizadas para habilitar o painel, a presença e a aplicação de penalidades:
+
+```powershell
+firebase deploy --only functions,firestore:rules --project emprestimo-2026
+```
+
+O painel também reúne uma análise de retiradas de produtos e livros: total de retiradas, empréstimos em andamento, tempo de uso acumulado e os itens mais retirados. Cada perfil tem um histórico integrado dos dois tipos de empréstimo, com situação, datas e tempo de uso. Registros antigos são associados ao perfil por UID/e-mail ou, quando isso não existe, por nome completo somente se o nome for único; registros ambíguos aparecem nas métricas gerais, sem atribuição incorreta.
+
+### Privacidade e cookies
+
+O aviso inicial oferece permitir ou recusar a análise opcional do Vercel; essa análise só é montada após consentimento. A escolha é registrada no perfil autenticado e, para visitantes, no armazenamento local do navegador. O login e outros armazenamentos necessários ao funcionamento não dependem dessa escolha.
+
+O aviso inicial de cookies contém a política de privacidade em uma seção expansível; não há uma página separada de privacidade. O rodapé permite reabrir o aviso em **Preferências de cookies**. Na tela de empréstimos, **Abrir no Gmail** também pode preparar manualmente um lembrete para a pessoa que pegou um item. Na tela **Meus empréstimos**, o tempo restante é atualizado a cada segundo.
 
 ### Agendamento de oficinas
 

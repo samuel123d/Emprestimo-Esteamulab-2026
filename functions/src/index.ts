@@ -16,6 +16,7 @@ const smtpAppPassword = defineSecret("SMTP_APP_PASSWORD");
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const staleClaimMilliseconds = 15 * 60 * 1000;
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const spacePresentationTitle = "Apresentação do espaço";
 
 interface WorkshopRequestRecord {
   date?: string;
@@ -44,6 +45,24 @@ interface WorkshopSettings {
   blockedDates: {date: string; reason: string}[];
   offerings: string[];
 }
+
+interface OverduePolicy {
+  warnAfterDays: number;
+  blockAfterDays: number;
+  baseSuspensionDays: number;
+  extraDaysPerOverdueLoan: number;
+  maxSuspensionDays: number;
+  scope: "products" | "books" | "both";
+}
+
+const defaultOverduePolicy: OverduePolicy = {
+  warnAfterDays: 1,
+  blockAfterDays: 7,
+  baseSuspensionDays: 7,
+  extraDaysPerOverdueLoan: 7,
+  maxSuspensionDays: 30,
+  scope: "both",
+};
 
 const defaultWorkshopSettings: WorkshopSettings = {
   weekdays: {start: "08:00", end: "17:00"},
@@ -98,6 +117,7 @@ export const createLoanReservation = onCall(async (request) => {
       "Somente usuários podem criar uma reserva.",
     );
   }
+  assertBorrowingAllowed(profile, "productsUntil");
 
   const maxDays = Number.isInteger(settingsSnapshot.data()?.maxDias) ?
     Math.max(1, Math.min(settingsSnapshot.data()?.maxDias, 365)) :
@@ -225,9 +245,7 @@ export const requestWorkshopBooking = onCall(async (request) => {
     !isClockTime(startTime) ||
     !isClockTime(endTime) ||
     startTime >= endTime ||
-    !Number.isInteger(participantCount) ||
-    participantCount < 1 ||
-    participantCount > 500 ||
+    !isWorkshopParticipantCountAllowed(participantCount) ||
     typeof school !== "string" ||
     school.trim().length < 2 ||
     school.trim().length > 120 ||
@@ -236,6 +254,15 @@ export const requestWorkshopBooking = onCall(async (request) => {
     throw new HttpsError(
       "invalid-argument",
       "Confira a data, horário, oficina, escola e número de participantes.",
+    );
+  }
+  if (!isWorkshopDurationAllowed(title.trim(), startTime, endTime)) {
+    throw new HttpsError(
+      "invalid-argument",
+      title.trim().toLocaleLowerCase("pt-BR") ===
+        spacePresentationTitle.toLocaleLowerCase("pt-BR") ?
+        "A apresentação do espaço deve durar entre 1 e 2 horas." :
+        "A reserva de uma oficina deve ter no mínimo 2 horas.",
     );
   }
   if (date < dateInSaoPaulo(0)) {
@@ -250,6 +277,12 @@ export const requestWorkshopBooking = onCall(async (request) => {
     throw new HttpsError(
       "permission-denied",
       "Somente usuários podem solicitar oficinas.",
+    );
+  }
+  if (profile.accountStatus && profile.accountStatus !== "active") {
+    throw new HttpsError(
+      "permission-denied",
+      "Sua conta está desativada. Fale com a equipe do ESTEAMULAB.",
     );
   }
   const requesterName = typeof profile.name === "string" ?
@@ -574,6 +607,179 @@ export const decideWorkshopBooking = onCall(async (request) => {
   return {success: true};
 });
 
+export const manageUserAccount = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Entre como administrador.");
+  }
+  const db = getFirestore();
+  const adminSnapshot = await db.collection("users").doc(request.auth.uid).get();
+  if (adminSnapshot.data()?.role !== "admin") {
+    throw new HttpsError(
+      "permission-denied",
+      "Somente administradores podem gerenciar contas.",
+    );
+  }
+
+  const userId = request.data?.userId;
+  const action = request.data?.action;
+  if (
+    typeof userId !== "string" ||
+    !/^[a-zA-Z0-9_-]{1,128}$/.test(userId) ||
+    !["message", "warn", "block", "deactivate", "reactivate"].includes(action)
+  ) {
+    throw new HttpsError("invalid-argument", "Usuário ou ação inválidos.");
+  }
+
+  const userRef = db.collection("users").doc(userId);
+  const notificationRef = db.collection("userNotifications").doc(
+    `admin_${randomUUID()}`,
+  );
+  let notification: {type: string; title: string; message: string} | undefined;
+  let update: FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData> = {};
+
+  if (action === "message" || action === "warn") {
+    const message = request.data?.message;
+    if (typeof message !== "string" || message.trim().length < 2 || message.length > 1000) {
+      throw new HttpsError(
+        "invalid-argument",
+        "A mensagem precisa ter entre 2 e 1000 caracteres.",
+      );
+    }
+    notification = {
+      type: "moderation",
+      title: action === "warn" ? "Advertência do ESTEAMULAB" : "Mensagem do administrador",
+      message: message.trim(),
+    };
+  } else if (action === "block") {
+    const durationDays = request.data?.durationDays;
+    const scope = request.data?.scope;
+    if (
+      !Number.isInteger(durationDays) ||
+      durationDays < 1 ||
+      durationDays > 365 ||
+      !["products", "books", "both"].includes(scope)
+    ) {
+      throw new HttpsError("invalid-argument", "Informe uma duração e um escopo válidos.");
+    }
+    notification = {
+      type: "moderation",
+      title: "Suspensão temporária de empréstimos",
+      message: `Novos empréstimos estão suspensos por ${durationDays} dia(s).`,
+    };
+    update = {borrowingRestrictions: {scope, durationDays}};
+  } else if (action === "deactivate") {
+    update = {accountStatus: "disabled"};
+  } else {
+    update = {accountStatus: "active"};
+    notification = {
+      type: "moderation",
+      title: "Acesso reativado",
+      message: "O acesso à sua conta no ESTEAMULAB foi reativado.",
+    };
+  }
+
+  await db.runTransaction(async (transaction) => {
+    const userSnapshot = await transaction.get(userRef);
+    const user = userSnapshot.data();
+    if (!userSnapshot.exists || user?.role !== "user") {
+      throw new HttpsError("not-found", "Usuário comum não encontrado.");
+    }
+
+    if (action === "block") {
+      const currentRestrictions = user.borrowingRestrictions || {};
+      const newRestriction = update.borrowingRestrictions as {
+        scope: "products" | "books" | "both";
+        durationDays: number;
+      };
+      const restrictionFields = newRestriction.scope === "both" ?
+        ["productsUntil", "booksUntil"] :
+        newRestriction.scope === "books" ? ["booksUntil"] : ["productsUntil"];
+      const borrowingRestrictions = {...currentRestrictions};
+      let until = Timestamp.fromDate(
+        new Date(Date.now() + newRestriction.durationDays * 86400000),
+      );
+      for (const field of restrictionFields) {
+        const existing = currentRestrictions[field] as Timestamp | undefined;
+        if (existing && existing.toMillis() > until.toMillis()) until = existing;
+      }
+      for (const field of restrictionFields) {
+        borrowingRestrictions[field] = until;
+      }
+      update = {borrowingRestrictions};
+      if (notification) {
+        notification.message = `Novas reservas de ${
+          newRestriction.scope === "both" ?
+            "produtos e livros" :
+            newRestriction.scope === "books" ? "livros" : "produtos"
+        } estão suspensas por ${newRestriction.durationDays} dia(s), até ${formatTimestamp(until)}.`;
+      }
+    }
+
+    if (Object.keys(update).length) transaction.update(userRef, update);
+    if (notification) {
+      transaction.create(notificationRef, {
+        userId,
+        ...notification,
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+  });
+
+  return {success: true};
+});
+
+export const updateOverduePolicy = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Entre como administrador.");
+  }
+  const db = getFirestore();
+  const adminSnapshot = await db.collection("users").doc(request.auth.uid).get();
+  if (adminSnapshot.data()?.role !== "admin") {
+    throw new HttpsError(
+      "permission-denied",
+      "Somente administradores podem alterar as regras de atraso.",
+    );
+  }
+
+  const policy = request.data as Partial<OverduePolicy>;
+  if (
+    !Number.isInteger(policy?.warnAfterDays) ||
+    policy.warnAfterDays! < 1 ||
+    policy.warnAfterDays! > 30 ||
+    !Number.isInteger(policy?.blockAfterDays) ||
+    policy.blockAfterDays! <= policy.warnAfterDays! ||
+    policy.blockAfterDays! > 365 ||
+    !Number.isInteger(policy?.baseSuspensionDays) ||
+    policy.baseSuspensionDays! < 1 ||
+    policy.baseSuspensionDays! > 30 ||
+    !Number.isInteger(policy?.extraDaysPerOverdueLoan) ||
+    policy.extraDaysPerOverdueLoan! < 0 ||
+    policy.extraDaysPerOverdueLoan! > 30 ||
+    !Number.isInteger(policy?.maxSuspensionDays) ||
+    policy.maxSuspensionDays! < policy.baseSuspensionDays! ||
+    policy.maxSuspensionDays! > 365 ||
+    !["products", "books", "both"].includes(policy?.scope || "")
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Confira os limites da política: o bloqueio deve começar depois do aviso e as durações precisam ser válidas.",
+    );
+  }
+
+  await db.collection("moderationSettings").doc("overduePolicy").set({
+    warnAfterDays: policy.warnAfterDays,
+    blockAfterDays: policy.blockAfterDays,
+    baseSuspensionDays: policy.baseSuspensionDays,
+    extraDaysPerOverdueLoan: policy.extraDaysPerOverdueLoan,
+    maxSuspensionDays: policy.maxSuspensionDays,
+    scope: policy.scope,
+    updatedAt: FieldValue.serverTimestamp(),
+    updatedBy: request.auth.uid,
+  });
+  return {success: true};
+});
+
 export const notifyWorkshopAdmins = onDocumentWritten(
   {
     document: "workshopRequests/{requestId}",
@@ -623,12 +829,60 @@ export const notifyWorkshopAdmins = onDocumentWritten(
   },
 );
 
+export const notifyWorkshopRequester = onDocumentWritten(
+  {
+    document: "workshopRequests/{requestId}",
+    retry: true,
+  },
+  async (event) => {
+    const previous = event.data?.before.exists ?
+      event.data.before.data() as WorkshopRequestRecord :
+      undefined;
+    const current = event.data?.after.exists ?
+      event.data.after.data() as WorkshopRequestRecord :
+      undefined;
+    if (!current || typeof current.requesterId !== "string") return;
+    if (previous && previous.status === current.status) return;
+
+    const activity = current.status === "pending" ?
+      "Sua solicitação está aguardando confirmação da equipe." :
+      current.status === "confirmed" ?
+        "Sua solicitação foi confirmada." :
+        current.status === "rejected" ?
+          "Sua solicitação foi recusada. Consulte a equipe se precisar de mais informações." :
+          current.status === "cancelled" ? "Sua solicitação foi cancelada." : "";
+    if (!activity) return;
+
+    const date = formatNotificationDate(current.date);
+    await createUserNotification(
+      getFirestore(),
+      current.requesterId,
+      `workshop_${event.id}`,
+      {
+        type: "workshop",
+        title: current.status === "pending" ? "Solicitação recebida" : "Atualização da oficina",
+        message: `${activity} ${current.title || "Oficina"} · ${date} · ${current.startTime || "--:--"}–${current.endTime || "--:--"}.`,
+      },
+    );
+  },
+);
+
 export const notifyProductLoanAdmins = makeLoanAdminNotification(
   "loans/{loanId}",
   "produto",
 );
 
 export const notifyBookLoanAdmins = makeLoanAdminNotification(
+  "bookLoans/{loanId}",
+  "livro",
+);
+
+export const notifyProductLoanOwners = makeUserLoanNotification(
+  "loans/{loanId}",
+  "produto",
+);
+
+export const notifyBookLoanOwners = makeUserLoanNotification(
   "bookLoans/{loanId}",
   "livro",
 );
@@ -798,9 +1052,32 @@ export function isWorkshopOfferingAvailable(
   settings: WorkshopSettings,
 ): boolean {
   const normalizedTitle = title.trim().toLocaleLowerCase("pt-BR");
+  if (normalizedTitle === spacePresentationTitle.toLocaleLowerCase("pt-BR")) {
+    return true;
+  }
   return settings.offerings.some(
     offering => offering.toLocaleLowerCase("pt-BR") === normalizedTitle,
   );
+}
+
+export function isWorkshopDurationAllowed(
+  title: string,
+  startTime: string,
+  endTime: string,
+): boolean {
+  if (!isClockTime(startTime) || !isClockTime(endTime)) return false;
+  const [startHour, startMinute] = startTime.split(":").map(Number);
+  const [endHour, endMinute] = endTime.split(":").map(Number);
+  const duration = endHour * 60 + endMinute - startHour * 60 - startMinute;
+  const isSpacePresentation = title.trim().toLocaleLowerCase("pt-BR") ===
+    spacePresentationTitle.toLocaleLowerCase("pt-BR");
+  return isSpacePresentation ?
+    duration >= 60 && duration <= 120 :
+    duration >= 120;
+}
+
+export function isWorkshopParticipantCountAllowed(value: unknown): value is number {
+  return Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 40;
 }
 
 export function isWorkshopSlotAllowed(
@@ -844,6 +1121,208 @@ function calendarDayDifference(start: string, end: string): number {
     (Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) /
       86400000,
   );
+}
+
+export function normalizeOverduePolicy(
+  value?: FirebaseFirestore.DocumentData,
+): OverduePolicy {
+  const raw = value || {};
+  const inRange = (candidate: unknown, min: number, max: number, fallback: number) =>
+    Number.isInteger(candidate) && Number(candidate) >= min && Number(candidate) <= max ?
+      Number(candidate) :
+      fallback;
+  const warnAfterDays = inRange(
+    raw.warnAfterDays,
+    1,
+    30,
+    defaultOverduePolicy.warnAfterDays,
+  );
+  const baseSuspensionDays = inRange(
+    raw.baseSuspensionDays,
+    1,
+    30,
+    defaultOverduePolicy.baseSuspensionDays,
+  );
+  const maxSuspensionDays = inRange(
+    raw.maxSuspensionDays,
+    baseSuspensionDays,
+    365,
+    defaultOverduePolicy.maxSuspensionDays,
+  );
+  return {
+    warnAfterDays,
+    blockAfterDays: inRange(
+      raw.blockAfterDays,
+      warnAfterDays + 1,
+      365,
+      Math.max(warnAfterDays + 1, defaultOverduePolicy.blockAfterDays),
+    ),
+    baseSuspensionDays,
+    extraDaysPerOverdueLoan: inRange(
+      raw.extraDaysPerOverdueLoan,
+      0,
+      30,
+      defaultOverduePolicy.extraDaysPerOverdueLoan,
+    ),
+    maxSuspensionDays,
+    scope: ["products", "books", "both"].includes(raw.scope) ?
+      raw.scope :
+      defaultOverduePolicy.scope,
+  };
+}
+
+function assertBorrowingAllowed(
+  profile: FirebaseFirestore.DocumentData,
+  field: "productsUntil" | "booksUntil",
+): void {
+  if (!isBorrowingAllowed(profile, field)) {
+    if (!profile.accountStatus || profile.accountStatus === "active") {
+      const until = profile.borrowingRestrictions?.[field] as Timestamp;
+      throw new HttpsError(
+        "permission-denied",
+        `Novos empréstimos estão suspensos até ${formatTimestamp(until)}.`,
+      );
+    }
+    throw new HttpsError(
+      "permission-denied",
+      "Sua conta está desativada. Fale com a equipe do ESTEAMULAB.",
+    );
+  }
+}
+
+export function isBorrowingAllowed(
+  profile: FirebaseFirestore.DocumentData,
+  field: "productsUntil" | "booksUntil",
+  now = Date.now(),
+): boolean {
+  if (profile.accountStatus && profile.accountStatus !== "active") return false;
+  const until = profile.borrowingRestrictions?.[field];
+  return !(until && typeof until.toMillis === "function" && until.toMillis() > now);
+}
+
+function formatTimestamp(value: Timestamp): string {
+  return value.toDate().toLocaleDateString("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+  });
+}
+
+async function createOverdueWarningOnce(
+  db: FirebaseFirestore.Firestore,
+  userId: string,
+  kind: "produto" | "livro",
+  loanId: string,
+  daysLate: number,
+  dueDate: string,
+): Promise<void> {
+  const markerRef = db.collection("overdueWarningDeliveries")
+    .doc(`${kind}_${loanId}`);
+  const notificationRef = db.collection("userNotifications")
+    .doc(`overdue_${kind}_${loanId}`);
+  const userRef = db.collection("users").doc(userId);
+
+  await db.runTransaction(async (transaction) => {
+    const [markerSnapshot, userSnapshot] = await Promise.all([
+      transaction.get(markerRef),
+      transaction.get(userRef),
+    ]);
+    if (markerSnapshot.exists || !userSnapshot.exists) return;
+    transaction.create(markerRef, {
+      userId,
+      loanId,
+      kind,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    transaction.create(notificationRef, {
+      userId,
+      type: "moderation",
+      title: "Atraso na devolução",
+      message: `O empréstimo de ${kind} venceu em ${dueDate} e está ${daysLate} dia(s) atrasado. Devolva o item para evitar suspensão de novos empréstimos.`,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+async function applyAutomaticBorrowingPenalty(
+  db: FirebaseFirestore.Firestore,
+  userId: string,
+  overdue: {
+    productLoanIds: string[];
+    bookLoanIds: string[];
+    eligibleLoanIds: string[];
+  },
+  policy: OverduePolicy,
+): Promise<void> {
+  const userRef = db.collection("users").doc(userId);
+  const penaltyRef = db.collection("automaticOverduePenalties").doc(userId);
+  await db.runTransaction(async (transaction) => {
+    const [userSnapshot, penaltySnapshot] = await Promise.all([
+      transaction.get(userRef),
+      transaction.get(penaltyRef),
+    ]);
+    const user = userSnapshot.data();
+    if (
+      !userSnapshot.exists ||
+      user?.role !== "user" ||
+      (user.accountStatus && user.accountStatus !== "active")
+    ) {
+      return;
+    }
+
+    const priorLoanIds = Array.isArray(penaltySnapshot.data()?.loanIds) ?
+      penaltySnapshot.data()?.loanIds as string[] :
+      [];
+    const newlyEligible = overdue.eligibleLoanIds
+      .filter((loanId) => !priorLoanIds.includes(loanId))
+      .sort();
+    if (!newlyEligible.length) return;
+
+    const durationDays = Math.min(
+      policy.maxSuspensionDays,
+      policy.baseSuspensionDays +
+        Math.max(0, overdue.eligibleLoanIds.length - 1) *
+          policy.extraDaysPerOverdueLoan,
+    );
+    let until = Timestamp.fromDate(
+      new Date(Date.now() + durationDays * 86400000),
+    );
+    const restrictionFields = policy.scope === "both" ?
+      ["productsUntil", "booksUntil"] as const :
+      policy.scope === "books" ? ["booksUntil"] as const : ["productsUntil"] as const;
+    const restrictions = {...(user.borrowingRestrictions || {})};
+    for (const field of restrictionFields) {
+      const current = restrictions[field];
+      if (current instanceof Timestamp && current.toMillis() > until.toMillis()) {
+        until = current;
+      }
+    }
+    for (const field of restrictionFields) {
+      restrictions[field] = until;
+    }
+
+    const penaltyCount = Number(penaltySnapshot.data()?.penaltyCount || 0) + 1;
+    const notificationRef = db.collection("userNotifications")
+      .doc(`auto_penalty_${userId}_${penaltyCount}`);
+    const message = `Por ${overdue.eligibleLoanIds.length} empréstimo(s) com mais de ${policy.blockAfterDays} dias de atraso, novos empréstimos de ${
+      policy.scope === "both" ? "produtos e livros" :
+        policy.scope === "books" ? "livros" : "produtos"
+    } estão suspensos por até ${durationDays} dia(s), até ${formatTimestamp(until)}.`;
+
+    transaction.update(userRef, {borrowingRestrictions: restrictions});
+    transaction.set(penaltyRef, {
+      loanIds: [...priorLoanIds, ...newlyEligible],
+      penaltyCount,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    transaction.create(notificationRef, {
+      userId,
+      type: "moderation",
+      title: "Suspensão automática por atraso",
+      message,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
 }
 
 function generateLoanCode(excluded = ""): string {
@@ -983,6 +1462,46 @@ interface Loan {
   emailReminderStatus?: string;
   emailReminderClaimedAt?: Timestamp;
   emailReminderClaimToken?: string;
+}
+
+function makeUserLoanNotification(
+  document: string,
+  kind: "produto" | "livro",
+) {
+  return onDocumentWritten(
+    {document, retry: true},
+    async (event) => {
+      const previous = event.data?.before.exists ?
+        event.data.before.data() as Record<string, unknown> :
+        undefined;
+      const current = event.data?.after.exists ?
+        event.data.after.data() as Record<string, unknown> :
+        undefined;
+      if (!current || typeof current.userId !== "string") return;
+      if (previous && previous.status === current.status) return;
+
+      const statusMessages: Record<string, string> = {
+        reservado: "Seu pedido de empréstimo foi registrado.",
+        emprestado: "O empréstimo foi retirado e está em andamento.",
+        devolvido: "A devolução do empréstimo foi registrada.",
+        cancelado: "O empréstimo foi cancelado.",
+      };
+      const status = typeof current.status === "string" ? current.status : "";
+      const activity = statusMessages[status];
+      if (!activity) return;
+
+      await createUserNotification(
+        getFirestore(),
+        current.userId,
+        `loan_${kind}_${event.id}`,
+        {
+          type: "loan",
+          title: `Atualização do empréstimo de ${kind}`,
+          message: activity,
+        },
+      );
+    },
+  );
 }
 
 function makeLoanAdminNotification(
@@ -1182,6 +1701,54 @@ export const sendLoanReminder = onCall(
   },
 );
 
+export const notifyUserMessages = onCall(
+  {secrets: [smtpUser, smtpAppPassword]},
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Entre para atualizar seu perfil.");
+    }
+
+    const db = getFirestore();
+    const profileSnapshot = await db.collection("users").doc(request.auth.uid).get();
+    const profile = profileSnapshot.data();
+    if (!profile || !["user", "admin"].includes(profile.role)) {
+      throw new HttpsError(
+        "permission-denied",
+        "Somente contas do ESTEAMULAB podem solicitar este comunicado.",
+      );
+    }
+    await createPlatformUpdateNotification(db, request.auth.uid);
+    const updateEmailSent = await sendPlatformUpdateEmailOnce(
+      db,
+      request.auth.uid,
+      profile,
+    );
+    const profileReminderSent = profile.role !== "user" || isUserProfileComplete(profile) ?
+      false :
+      await sendProfileCompletionEmailOnce(db, request.auth.uid, profile);
+    return {updateEmailSent, profileReminderSent};
+  },
+);
+
+export const announceUpdatesToNewUsers = onDocumentWritten(
+  {
+    document: "users/{userId}",
+    retry: true,
+    secrets: [smtpUser, smtpAppPassword],
+  },
+  async (event) => {
+    if (event.data?.before.exists) return;
+    const profile = event.data?.after.data();
+    if (!profile || !["user", "admin"].includes(profile.role)) return;
+    await createPlatformUpdateNotification(getFirestore(), event.params.userId);
+    await sendPlatformUpdateEmailOnce(
+      getFirestore(),
+      event.params.userId,
+      profile,
+    );
+  },
+);
+
 
    // Envia lembretes de devolução diariamente às 09:00 (São Paulo), uma vez por empréstimo.
  
@@ -1226,6 +1793,394 @@ export const sendAutomaticLoanReminders = onSchedule(
     }
   },
 );
+
+export const sendProfileCompletionReminders = onSchedule(
+  {
+    schedule: "15 9 * * *",
+    timeZone: "America/Sao_Paulo",
+    secrets: [smtpUser, smtpAppPassword],
+    retryCount: 3,
+  },
+  async () => {
+    const db = getFirestore();
+    const users = await db.collection("users")
+      .where("role", "in", ["user", "admin"])
+      .get();
+    const failures: string[] = [];
+
+    for (const userSnapshot of users.docs) {
+      const profile = userSnapshot.data();
+      if (isUserProfileComplete(profile)) continue;
+      try {
+        await sendProfileCompletionEmailOnce(db, userSnapshot.id, profile);
+      } catch (error) {
+        failures.push(userSnapshot.id);
+        logger.error("Falha ao enviar aviso para completar perfil", {
+          userId: userSnapshot.id,
+          errorCode: getErrorCode(error),
+          responseCode: getResponseCode(error),
+        });
+      }
+    }
+
+    if (failures.length) {
+      throw new Error(
+        `Falha ao enviar avisos de perfil incompleto para ${failures.length} usuário(s).`,
+      );
+    }
+  },
+);
+
+export const sendPlatformUpdateAnnouncements = onSchedule(
+  {
+    schedule: "30 9 * * *",
+    timeZone: "America/Sao_Paulo",
+    secrets: [smtpUser, smtpAppPassword],
+    retryCount: 3,
+  },
+  async () => {
+    const db = getFirestore();
+    const users = await db.collection("users")
+      .where("role", "in", ["user", "admin"])
+      .get();
+    const failures: string[] = [];
+
+    for (const userSnapshot of users.docs) {
+      try {
+        await createPlatformUpdateNotification(db, userSnapshot.id);
+        await sendPlatformUpdateEmailOnce(db, userSnapshot.id, userSnapshot.data());
+      } catch (error) {
+        failures.push(userSnapshot.id);
+        logger.error("Falha ao enviar comunicado de atualização", {
+          userId: userSnapshot.id,
+          errorCode: getErrorCode(error),
+          responseCode: getResponseCode(error),
+        });
+      }
+    }
+
+    if (failures.length) {
+      throw new Error(
+        `Falha ao enviar comunicados de atualização para ${failures.length} usuário(s).`,
+      );
+    }
+  },
+);
+
+export const enforceOverdueBorrowingPolicy = onSchedule(
+  {
+    schedule: "0 8 * * *",
+    timeZone: "America/Sao_Paulo",
+    retryCount: 3,
+  },
+  async () => {
+    const db = getFirestore();
+    const [productLoans, bookLoans, policySnapshot] = await Promise.all([
+      db.collection("loans").where("status", "==", "emprestado").get(),
+      db.collection("bookLoans").where("status", "==", "emprestado").get(),
+      db.collection("moderationSettings").doc("overduePolicy").get(),
+    ]);
+    const policy = normalizeOverduePolicy(policySnapshot.data());
+    const today = dateInSaoPaulo(0);
+    const overdueByUser = new Map<string, {
+      productLoanIds: string[];
+      bookLoanIds: string[];
+      eligibleLoanIds: string[];
+    }>();
+    const failures: string[] = [];
+
+    for (const [kind, snapshots] of [
+      ["produto", productLoans.docs],
+      ["livro", bookLoans.docs],
+    ] as const) {
+      for (const snapshot of snapshots) {
+        const loan = snapshot.data();
+        if (typeof loan.userId !== "string" || !isCalendarDate(loan.devolucao)) continue;
+        const daysLate = calendarDayDifference(loan.devolucao, today);
+        if (daysLate < policy.warnAfterDays) continue;
+
+        try {
+          await createOverdueWarningOnce(
+            db,
+            loan.userId,
+            kind,
+            snapshot.id,
+            daysLate,
+            loan.devolucao,
+          );
+        } catch (error) {
+          failures.push(`${kind}:${snapshot.id}:warning`);
+          logger.error("Falha ao criar advertência automática de atraso", {
+            loanId: snapshot.id,
+            errorCode: getErrorCode(error),
+          });
+        }
+
+        if (daysLate < policy.blockAfterDays) continue;
+        const current = overdueByUser.get(loan.userId) || {
+          productLoanIds: [],
+          bookLoanIds: [],
+          eligibleLoanIds: [],
+        };
+        const prefixedId = `${kind}:${snapshot.id}`;
+        current.eligibleLoanIds.push(prefixedId);
+        if (kind === "produto") current.productLoanIds.push(snapshot.id);
+        else current.bookLoanIds.push(snapshot.id);
+        overdueByUser.set(loan.userId, current);
+      }
+    }
+
+    for (const [userId, overdue] of overdueByUser) {
+      try {
+        await applyAutomaticBorrowingPenalty(db, userId, overdue, policy);
+      } catch (error) {
+        failures.push(`${userId}:penalty`);
+        logger.error("Falha ao aplicar suspensão automática por atraso", {
+          userId,
+          errorCode: getErrorCode(error),
+        });
+      }
+    }
+
+    if (failures.length) {
+      throw new Error(
+        `Falha ao processar ${failures.length} advertência(s) ou suspensão(ões) automáticas.`,
+      );
+    }
+  },
+);
+
+export function isUserProfileComplete(
+  profile: FirebaseFirestore.DocumentData | undefined,
+): boolean {
+  const name = typeof profile?.name === "string" ? profile.name.trim() : "";
+  const phone = typeof profile?.phone === "string" ?
+    profile.phone.replace(/\D/g, "") :
+    "";
+  return name.split(/\s+/).filter(Boolean).length >= 2 &&
+    phone.length >= 10 &&
+    phone.length <= 15;
+}
+
+async function createPlatformUpdateNotification(
+  db: FirebaseFirestore.Firestore,
+  userId: string,
+): Promise<boolean> {
+  const markerRef = db.collection("platformUpdateNotificationDeliveries").doc(userId);
+  const notificationRef = db.collection("userNotifications")
+    .doc(`${userId}_platform-update-2026-12`);
+  return db.runTransaction(async (transaction) => {
+    const marker = await transaction.get(markerRef);
+    if (marker.exists) return false;
+    transaction.create(notificationRef, {
+      userId,
+      type: "announcement",
+      title: "Novidades no ESTEAMULAB",
+      message: [
+        "Atualizamos o perfil, o login com Google e o agendamento de oficinas.",
+        "Agora é possível adicionar foto ao perfil; o login Google usa sua foto automaticamente.",
+        "Oficinas têm duração mínima de 2 horas, a apresentação do espaço dura de 1 a 2 horas e cada pedido aceita até 40 pessoas.",
+        "As frases da tela de acesso agora podem ser navegadas pelas setas.",
+      ].join(" "),
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    transaction.create(markerRef, {
+      notificationId: notificationRef.id,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+}
+
+async function createUserNotification(
+  db: FirebaseFirestore.Firestore,
+  userId: string,
+  eventId: string,
+  details: {type: string; title: string; message: string},
+): Promise<boolean> {
+  const notificationId = `${details.type}_${encodeURIComponent(eventId)}`;
+  const notificationRef = db.collection("userNotifications").doc(notificationId);
+  return db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(notificationRef);
+    if (existing.exists) return false;
+    transaction.create(notificationRef, {
+      userId,
+      ...details,
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+}
+
+async function sendProfileCompletionEmailOnce(
+  db: FirebaseFirestore.Firestore,
+  userId: string,
+  profile: FirebaseFirestore.DocumentData,
+): Promise<boolean> {
+  const displayName = typeof profile.name === "string" && profile.name.trim() ?
+    profile.name.trim() :
+    "tudo bem";
+  const siteUrl = "https://emprestimo-2026.web.app/";
+  return sendOneTimeUserEmail(
+    db,
+    userId,
+    profile,
+    "profileCompletionEmailDeliveries",
+    "Complete seu cadastro no ESTEAMULAB",
+    [
+      `Olá, ${displayName}!`,
+      "",
+      "Para manter seu cadastro atualizado, informe seu nome completo e número de celular.",
+      "Acesse o ESTEAMULAB e escolha “Meu perfil” no menu para completar esses dados.",
+      "",
+      `Acessar o ESTEAMULAB: ${siteUrl}`,
+      "",
+      "Atenciosamente,",
+      "Equipe ESTEAMULAB",
+    ].join("\n"),
+    "aviso de perfil",
+  );
+}
+
+async function sendPlatformUpdateEmailOnce(
+  db: FirebaseFirestore.Firestore,
+  userId: string,
+  profile: FirebaseFirestore.DocumentData,
+): Promise<boolean> {
+  const displayName = typeof profile.name === "string" && profile.name.trim() ?
+    profile.name.trim() :
+    "tudo bem";
+  const siteUrl = "https://emprestimo-2026.web.app/";
+  return sendOneTimeUserEmail(
+    db,
+    userId,
+    profile,
+    "platformUpdateEmailDeliveries",
+    "Novidades no ESTEAMULAB",
+    [
+      `Olá, ${displayName}!`,
+      "",
+      "O ESTEAMULAB recebeu novidades para facilitar seu acesso e o uso dos serviços:",
+      "",
+      "• Meu perfil: atualize nome e celular e adicione uma foto.",
+      "• Login Google: agora solicita nome completo e número de celular; a foto Google aparece automaticamente.",
+      "• Agendamento: oficinas têm duração mínima de 2 horas; a apresentação do espaço pode durar de 1 a 2 horas.",
+      "• Oficinas: cada solicitação aceita até 40 participantes.",
+      "• Tela de acesso: navegue pelas frases com as setas; elas também continuam passando automaticamente.",
+      "",
+      `Acesse o ESTEAMULAB: ${siteUrl}`,
+      "Entre na sua conta para conferir as novidades.",
+      "",
+      "Atenciosamente,",
+      "Equipe ESTEAMULAB",
+    ].join("\n"),
+    "comunicado de atualização",
+  );
+}
+
+async function sendOneTimeUserEmail(
+  db: FirebaseFirestore.Firestore,
+  userId: string,
+  profile: FirebaseFirestore.DocumentData,
+  deliveryCollection: string,
+  subject: string,
+  text: string,
+  notificationLabel: string,
+): Promise<boolean> {
+  const recipient = typeof profile.email === "string" ? profile.email.trim() : "";
+  if (!emailPattern.test(recipient)) {
+    logger.warn("E-mail de usuário inválido; notificação ignorada", {userId});
+    return false;
+  }
+
+  const deliveryRef = db.collection(deliveryCollection).doc(userId);
+  const claimToken = randomUUID();
+  const claimed = await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(deliveryRef);
+    const delivery = snapshot.data();
+    if (delivery?.status === "sent") return false;
+    const claimTime = (delivery?.claimedAt as Timestamp | undefined)?.toMillis() || 0;
+    if (
+      delivery?.status === "sending" &&
+      Date.now() - claimTime < staleClaimMilliseconds
+    ) {
+      return false;
+    }
+
+    transaction.set(deliveryRef, {
+      status: "sending",
+      claimToken,
+      claimedAt: FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+  if (!claimed) return false;
+
+  try {
+    const sender = smtpUser.value().trim();
+    const appPassword = smtpAppPassword.value().replace(/\s/g, "");
+    if (!emailPattern.test(sender) || !appPassword) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Configure SMTP_USER e SMTP_APP_PASSWORD nos segredos do Firebase.",
+      );
+    }
+
+    const transporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {user: sender, pass: appPassword},
+    });
+    await transporter.sendMail({
+      from: `"ESTEAMULAB" <${sender}>`,
+      to: recipient,
+      subject,
+      text,
+    });
+
+    await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(deliveryRef);
+      if (snapshot.data()?.claimToken !== claimToken) return;
+      transaction.update(deliveryRef, {
+        status: "sent",
+        sentAt: FieldValue.serverTimestamp(),
+        claimedAt: FieldValue.delete(),
+        claimToken: FieldValue.delete(),
+      });
+    });
+    return true;
+  } catch (error) {
+    try {
+      await db.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(deliveryRef);
+        if (snapshot.data()?.claimToken !== claimToken) return;
+        transaction.update(deliveryRef, {
+          status: "failed",
+          failedAt: FieldValue.serverTimestamp(),
+          claimedAt: FieldValue.delete(),
+          claimToken: FieldValue.delete(),
+          errorCode: getErrorCode(error) || "user-email-error",
+        });
+      });
+    } catch (stateError) {
+      logger.error("Não foi possível registrar falha em e-mail de usuário", {
+        userId,
+        errorCode: getErrorCode(stateError),
+      });
+    }
+    logger.error(`Falha ao enviar ${notificationLabel}`, {
+      userId,
+      errorCode: getErrorCode(error),
+      responseCode: getResponseCode(error),
+    });
+    if (error instanceof HttpsError) throw error;
+    throw new HttpsError(
+      "unavailable",
+      "O e-mail não pôde ser enviado. Tente novamente mais tarde.",
+    );
+  }
+}
 
 /**
  * Reserva e envia um lembrete de empréstimo no máximo uma vez

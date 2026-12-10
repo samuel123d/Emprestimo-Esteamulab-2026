@@ -185,6 +185,7 @@ export async function createLoanReservation({ itemId, inicio, devolucao, user })
     if (!userSnapshot.exists() || userSnapshot.data().role !== 'user') {
       throw new Error('Seu perfil não permite criar reservas.')
     }
+    assertBorrowingAllowed(userSnapshot.data(), 'productsUntil')
 
     const periods = availabilitySnapshot.exists()
       ? availabilitySnapshot.data().periods || []
@@ -254,6 +255,7 @@ export async function createBookLoanReservations({ bookIds, inicio, devolucao, u
     if (!userSnapshot.exists() || userSnapshot.data().role !== 'user') {
       throw new Error('Seu perfil não permite criar reservas de livros.')
     }
+    assertBorrowingAllowed(userSnapshot.data(), 'booksUntil')
 
     const bookSnapshots = snapshots.slice(0, entries.length)
     const availabilitySnapshots = snapshots.slice(entries.length)
@@ -302,6 +304,21 @@ export async function createBookLoanReservations({ bookIds, inicio, devolucao, u
     }
   })
   return entries.map(entry => ({ id: entry.loanRef.id, ...entry.loan }))
+}
+
+function assertBorrowingAllowed(profile, restrictionField) {
+  if (profile.accountStatus && profile.accountStatus !== 'active') {
+    throw new Error('Sua conta está desativada. Fale com a equipe do ESTEAMULAB.')
+  }
+  const until = profile.borrowingRestrictions?.[restrictionField]
+  const endTime = typeof until?.toMillis === 'function'
+    ? until.toMillis()
+    : until instanceof Date
+      ? until.getTime()
+      : 0
+  if (endTime > Date.now()) {
+    throw new Error(`Novos empréstimos estão suspensos até ${new Date(endTime).toLocaleDateString('pt-BR')}.`)
+  }
 }
 
 export async function importLibraryBooks({ books, loans = [], currentLoans = [], currentAvailability = [] }) {

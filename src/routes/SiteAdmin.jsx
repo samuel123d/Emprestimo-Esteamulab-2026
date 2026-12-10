@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { deleteSitePhoto, uploadSitePhoto } from '../services/siteContentService.js'
 import Photo from '../components/Photo.jsx'
+import AdminUserManagement from '../components/AdminUserManagement.jsx'
 
 function createId() {
   return crypto.randomUUID()
@@ -44,7 +45,7 @@ function PhotoEditor({ photo, label, uploading, onUpload }) {
   )
 }
 
-export default function SiteAdmin({ content, issue, onSave, toast }) {
+export default function SiteAdmin({ content, issue, onSave, toast, db }) {
   const [draft, setDraft] = useState(() => structuredClone(content))
   const [uploadingId, setUploadingId] = useState('')
   const [saving, setSaving] = useState(false)
@@ -171,6 +172,15 @@ export default function SiteAdmin({ content, issue, onSave, toast }) {
           {saving ? 'Salvando...' : 'Salvar alterações do site'}
         </button>
       </div>
+
+      <AdminUserManagement
+        users={db.users}
+        loans={db.loans}
+        bookLoans={db.bookLoans}
+        items={db.items}
+        books={db.books}
+        toast={toast}
+      />
 
       <section className="site-admin-section" aria-labelledby="admin-gallery-title">
         <div className="site-admin-section-heading">

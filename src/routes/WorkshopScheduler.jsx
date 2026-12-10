@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore'
 import {
   decideWorkshopBooking,
@@ -31,6 +31,7 @@ const DEFAULT_SETTINGS = {
     'Workshop de IA para educação infantil e anos iniciais',
   ],
 }
+const SPACE_PRESENTATION_TITLE = 'Apresentação do espaço'
 
 function dateKey(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -75,13 +76,23 @@ function hoursForDate(value, settings) {
   return weekday === 6 ? settings.saturday : settings.weekdays
 }
 
-function firstHourEnd(start, end) {
-  if (!start || !end) return ''
-  const [hours, minutes] = start.split(':').map(Number)
-  const close = end.split(':').reduce((total, part) => total * 60 + Number(part), 0)
-  const next = Math.min(hours * 60 + minutes + 60, close)
-  if (next <= hours * 60 + minutes) return ''
-  return `${String(Math.floor(next / 60)).padStart(2, '0')}:${String(next % 60).padStart(2, '0')}`
+function addMinutesToTime(value, minutesToAdd) {
+  if (!value) return ''
+  const [hours, minutes] = value.split(':').map(Number)
+  const total = hours * 60 + minutes + minutesToAdd
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+function defaultEndTime(start, hours, title) {
+  const duration = title === SPACE_PRESENTATION_TITLE ? 120 : 240
+  const preferredEnd = addMinutesToTime(start, duration)
+  return preferredEnd <= hours.end ? preferredEnd : hours.end
+}
+
+function bookingDurationMinutes(start, end) {
+  if (!start || !end) return 0
+  const toMinutes = value => value.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+  return toMinutes(end) - toMinutes(start)
 }
 
 function statusLabel(status) {
@@ -121,6 +132,7 @@ export default function WorkshopScheduler({ user, isAdmin, onLogin, toast, insta
   const [settingsReady, setSettingsReady] = useState(false)
   const [requestsReady, setRequestsReady] = useState(!user)
   const [loadIssue, setLoadIssue] = useState('')
+  const selectionRef = useRef(null)
 
   const monthStart = dateKey(month)
   const monthEnd = dateKey(new Date(month.getFullYear(), month.getMonth() + 1, 0))
@@ -185,8 +197,16 @@ export default function WorkshopScheduler({ user, isAdmin, onLogin, toast, insta
     if (!selectedDate) return
     const hours = hoursForDate(selectedDate, settings)
     setStartTime(hours?.start || '')
-    setEndTime(hours ? firstHourEnd(hours.start, hours.end) : '')
+    setEndTime(hours ? defaultEndTime(hours.start, hours, title) : '')
   }, [selectedDate, settings])
+
+  useEffect(() => {
+    if (!selectedDate || !window.matchMedia('(max-width: 767px)').matches) return
+    selectionRef.current?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      block: 'start',
+    })
+  }, [selectedDate])
 
   useEffect(() => {
     if (!user) {
@@ -221,6 +241,17 @@ export default function WorkshopScheduler({ user, isAdmin, onLogin, toast, insta
     }
     if (startTime >= endTime) {
       toast('O horário final precisa ser depois do horário inicial.')
+      return
+    }
+    const duration = bookingDurationMinutes(startTime, endTime)
+    if (title === SPACE_PRESENTATION_TITLE ? duration < 60 || duration > 120 : duration < 120) {
+      toast(title === SPACE_PRESENTATION_TITLE
+        ? 'A apresentação do espaço deve durar entre 1 e 2 horas.'
+        : 'A reserva de uma oficina deve ter no mínimo 2 horas. A formação costuma durar cerca de 4 horas.')
+      return
+    }
+    if (!Number.isInteger(Number(participantCount)) || Number(participantCount) < 1 || Number(participantCount) > 40) {
+      toast('O número de pessoas deve ser entre 1 e 40.')
       return
     }
 
@@ -471,7 +502,7 @@ export default function WorkshopScheduler({ user, isAdmin, onLogin, toast, insta
           </div>
         </section>
 
-        <section className="card workshop-selection-card">
+        <section className="card workshop-selection-card" ref={selectionRef}>
           <div className="card-body">
             <span className="workshop-section-kicker">AGENDAR HORÁRIO</span>
             {!selectedDate ? (
@@ -514,32 +545,41 @@ export default function WorkshopScheduler({ user, isAdmin, onLogin, toast, insta
                     <span className="workshop-available-mark">Expediente {selectedHours.start}–{selectedHours.end}</span>
                     <p className="text-muted mb-0">O administrador pode aprovar, recusar ou cancelar pedidos abaixo.</p>
                   </div>
-                ) : settings.offerings.length === 0 ? (
-                  <div className="workshop-closed-note">
-                    <strong>Oficinas ainda não cadastradas</strong>
-                    <span>A equipe está preparando a lista de atividades oferecidas. Tente novamente mais tarde.</span>
-                  </div>
                 ) : (
                   <form className="workshop-booking-form" onSubmit={submitRequest}>
                     <div className="workshop-form-time-row">
                       <div>
                         <label className="form-label" htmlFor="workshop-start-time">Início</label>
-                        <input id="workshop-start-time" className="form-control" type="time" min={selectedHours.start} max={selectedHours.end} value={startTime} onChange={event => setStartTime(event.target.value)} required />
+                        <input id="workshop-start-time" className="form-control" type="time" min={selectedHours.start} max={selectedHours.end} value={startTime} onChange={event => {
+                          const nextStart = event.target.value
+                          setStartTime(nextStart)
+                          setEndTime(defaultEndTime(nextStart, selectedHours, title))
+                        }} required />
                       </div>
                       <div>
                         <label className="form-label" htmlFor="workshop-end-time">Fim</label>
-                        <input id="workshop-end-time" className="form-control" type="time" min={selectedHours.start} max={selectedHours.end} value={endTime} onChange={event => setEndTime(event.target.value)} required />
+                        <input id="workshop-end-time" className="form-control" type="time" min={addMinutesToTime(startTime, title === SPACE_PRESENTATION_TITLE ? 60 : 120)} max={selectedHours.end} value={endTime} onChange={event => setEndTime(event.target.value)} required />
                       </div>
                     </div>
                     <label className="form-label" htmlFor="workshop-title">Oficina oferecida</label>
-                    <select id="workshop-title" className="form-select workshop-title-input" value={title} onChange={event => setTitle(event.target.value)} required>
+                    <select id="workshop-title" className="form-select workshop-title-input" value={title} onChange={event => {
+                      const nextTitle = event.target.value
+                      setTitle(nextTitle)
+                      setEndTime(defaultEndTime(startTime, selectedHours, nextTitle))
+                    }} required>
                       <option value="">Selecione uma oficina</option>
-                      {settings.offerings.map(offering => <option key={offering} value={offering}>{offering}</option>)}
+                      {settings.offerings
+                        .filter(offering => offering.toLocaleLowerCase('pt-BR') !== SPACE_PRESENTATION_TITLE.toLocaleLowerCase('pt-BR'))
+                        .map(offering => <option key={offering} value={offering}>{offering}</option>)}
+                      <option value={SPACE_PRESENTATION_TITLE}>{SPACE_PRESENTATION_TITLE} (1 a 2 horas)</option>
                     </select>
+                    <p className="small text-muted mb-2">
+                      Oficinas: mínimo de 2 horas (formações costumam durar cerca de 4 horas). Apresentação do espaço: de 1 a 2 horas.
+                    </p>
                     <div className="workshop-form-time-row">
                       <div>
                         <label className="form-label" htmlFor="workshop-participants">Número de pessoas</label>
-                        <input id="workshop-participants" className="form-control" type="number" min="1" max="500" step="1" value={participantCount} onChange={event => setParticipantCount(event.target.value)} required />
+                        <input id="workshop-participants" className="form-control" type="number" min="1" max="40" step="1" value={participantCount} onChange={event => setParticipantCount(event.target.value)} required />
                       </div>
                       <div>
                         <label className="form-label" htmlFor="workshop-school">Escola</label>

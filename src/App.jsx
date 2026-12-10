@@ -1,9 +1,12 @@
 // Componente principal: controla sessão, perfil, dados compartilhados e telas.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Analytics } from '@vercel/analytics/react'
-import { doc, onSnapshot } from 'firebase/firestore'
+import { collection, doc, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore'
 import { firestore } from './services/firebase.js'
 import { ensureUserProfile, logoutUser, watchAuth } from './services/authService.js'
+import { notifyUserMessages } from './services/profileService.js'
+import { startPresence } from './services/presenceService.js'
+import { isUserProfileComplete } from './utils/userProfile.js'
 import { persistDbChanges, subscribeToAppData, syncItemAvailability } from './services/dataService.js'
 import Auth from './routes/Auth.jsx'
 import Admin from './routes/Admin.jsx'
@@ -18,6 +21,10 @@ import InstitutionalLoans from './components/InstitutionalLoans.jsx'
 import SiteAdmin from './routes/SiteAdmin.jsx'
 import LibraryPortal from './routes/LibraryPortal.jsx'
 import WorkshopScheduler from './routes/WorkshopScheduler.jsx'
+import UserProfile from './routes/UserProfile.jsx'
+import Notifications from './routes/Notifications.jsx'
+import CookieConsent from './components/CookieConsent.jsx'
+import { localConsentKey, parseLocalConsent, PRIVACY_POLICY_VERSION } from './utils/privacyConsent.js'
 import { DEFAULT_SITE_CONTENT, saveSiteContent, subscribeToSiteContent } from './services/siteContentService.js'
 
 // Valores iniciais exibidos enquanto as coleções do Firestore carregam.
@@ -32,9 +39,20 @@ const EMPTY_DB = {
   cfg: { diasAviso: 1, maxDias: 30 },
 }
 
+function isDisabledUser(profile) {
+  return profile?.role === 'user'
+    && Boolean(profile.accountStatus)
+    && profile.accountStatus !== 'active'
+}
+
 export default function App() {
   const [authUser, setAuthUser] = useState(null)
   const [profile, setProfile] = useState(null)
+  const [unreadNotifications, setUnreadNotifications] = useState(0)
+  const [analyticsConsent, setAnalyticsConsent] = useState(null)
+  const [privacyConsentReady, setPrivacyConsentReady] = useState(false)
+  const [cookieSettingsOpen, setCookieSettingsOpen] = useState(false)
+  const [savingCookieChoice, setSavingCookieChoice] = useState(false)
   const [db, setDb] = useState(EMPTY_DB)
   const [siteContent, setSiteContent] = useState(DEFAULT_SITE_CONTENT)
   const [siteContentLoading, setSiteContentLoading] = useState(true)
@@ -51,6 +69,7 @@ export default function App() {
   const syncedLoansRef = useRef('')
   const toastTimerRef = useRef(null)
   const authDestinationRef = useRef(null)
+  const profileReminderAttemptedRef = useRef('')
   const firstHeroPhotoUrl = siteContent.heroPhotos[0]?.photoUrl || ''
   const waitingForHeroPhoto = Boolean(
     firstHeroPhotoUrl
@@ -59,17 +78,27 @@ export default function App() {
   )
 
   // Acompanha login e logout feitos pelo Firebase Authentication.
-  useEffect(() => watchAuth(user => {
-    setAuthUser(user)
-    setProfile(null)
-    setProfileIssue(null)
-    setLoading(Boolean(user))
-    setMessage('')
-    if (!user) {
-      dbRef.current = EMPTY_DB
-      setDb(EMPTY_DB)
-    }
-  }), [])
+  useEffect(() => {
+    let previousUid = null
+    return watchAuth(user => {
+      if ((user?.uid || null) !== previousUid) {
+        previousUid = user?.uid || null
+        setAnalyticsConsent(null)
+        setPrivacyConsentReady(false)
+        setCookieSettingsOpen(false)
+      }
+      setAuthUser(user)
+      setProfile(null)
+      setProfileIssue(null)
+      setLoading(Boolean(user))
+      setMessage('')
+      if (!user) {
+        profileReminderAttemptedRef.current = ''
+        dbRef.current = EMPTY_DB
+        setDb(EMPTY_DB)
+      }
+    })
+  }, [])
 
   useEffect(() => subscribeToSiteContent(
     content => {
@@ -129,7 +158,13 @@ export default function App() {
         return
       }
       setProfileIssue(null)
-      setProfile({ id: authUser.uid, ...data, nome: data.name, contato: data.email })
+      setProfile({
+        id: authUser.uid,
+        ...data,
+        photoUrl: data.photoUrl || authUser.photoURL || '',
+        nome: data.name,
+        contato: data.email,
+      })
     }, error => {
       setProfileIssue(error.code || 'read-error')
       setMessage(`Não foi possível carregar seu perfil: ${error.message}`)
@@ -137,9 +172,73 @@ export default function App() {
     })
   }, [authUser])
 
+  useEffect(() => {
+    setPrivacyConsentReady(false)
+    let choice = null
+    if (
+      profile?.privacyConsent?.version === PRIVACY_POLICY_VERSION
+      && typeof profile.privacyConsent.analytics === 'boolean'
+    ) {
+      choice = profile.privacyConsent.analytics
+    } else {
+      try {
+        const key = localConsentKey(profile?.id || authUser?.uid)
+        choice = parseLocalConsent(window.localStorage.getItem(key))
+      } catch (error) {
+        console.error('Não foi possível ler a preferência de privacidade.', error)
+      }
+    }
+    setAnalyticsConsent(choice)
+    setPrivacyConsentReady(true)
+  }, [authUser, profile?.id, profile?.privacyConsent])
+
+  useEffect(() => {
+    if (!profile?.id) return undefined
+    if (isDisabledUser(profile)) return undefined
+    return startPresence(profile.id, error => {
+      console.error('Não foi possível atualizar a presença no Realtime Database.', error)
+      setMessage(`Não foi possível atualizar sua presença: ${error.message}`)
+    })
+  }, [profile?.accountStatus, profile?.id])
+
+  useEffect(() => {
+    if (!profile?.id) {
+      setUnreadNotifications(0)
+      return undefined
+    }
+    const source = query(
+      collection(firestore, 'userNotifications'),
+      where('userId', '==', profile.id),
+    )
+    return onSnapshot(source, snapshot => {
+      setUnreadNotifications(snapshot.docs.filter(item => !item.data().read).length)
+    }, error => {
+      console.error('Não foi possível carregar a contagem de notificações.', error)
+      setMessage(`Não foi possível carregar as notificações: ${error.message}`)
+    })
+  }, [profile?.id])
+
+  useEffect(() => {
+    if (
+      !['user', 'admin'].includes(profile?.role)
+      || !authUser
+      || profileReminderAttemptedRef.current === authUser.uid
+    ) return
+
+    profileReminderAttemptedRef.current = authUser.uid
+    notifyUserMessages().catch(error => {
+      console.error('Não foi possível solicitar os comunicados pelo Apps Script.', error)
+      setMessage('Não foi possível acessar o serviço de e-mail. Você ainda pode acompanhar as novidades e atualizar seu perfil pelo site.')
+    })
+  }, [authUser, profile?.id, profile?.role])
+
   // Assina apenas os dados permitidos para o papel atual e recebe atualizações em tempo real.
   useEffect(() => {
     if (!authUser || !profile) return undefined
+    if (isDisabledUser(profile)) {
+      setLoading(false)
+      return undefined
+    }
     setLoading(true)
     const unsubscribe = subscribeToAppData({
       uid: authUser.uid,
@@ -253,6 +352,45 @@ export default function App() {
     }
   }
 
+  async function saveCookieChoice(analytics) {
+    setSavingCookieChoice(true)
+    const userId = profile?.id || authUser?.uid
+    const key = localConsentKey(userId)
+    const localChoice = JSON.stringify({
+      version: PRIVACY_POLICY_VERSION,
+      analytics,
+    })
+    try {
+      if (profile?.id) {
+        try {
+          await updateDoc(doc(firestore, 'users', profile.id), {
+            privacyConsent: {
+              version: PRIVACY_POLICY_VERSION,
+              analytics,
+              updatedAt: serverTimestamp(),
+            },
+          })
+        } catch (error) {
+          try {
+            window.localStorage.setItem(key, localChoice)
+          } catch (storageError) {
+            throw new Error(`${error.message} Também não foi possível salvar neste navegador: ${storageError.message}`)
+          }
+          setMessage('A preferência foi salva neste navegador, mas não sincronizada com seu perfil.')
+        }
+      } else {
+        window.localStorage.setItem(key, localChoice)
+      }
+      setAnalyticsConsent(analytics)
+      setPrivacyConsentReady(true)
+      setCookieSettingsOpen(false)
+    } catch (error) {
+      setMessage(`Não foi possível salvar sua preferência: ${error.message}`)
+    } finally {
+      setSavingCookieChoice(false)
+    }
+  }
+
   function navigate(destination) {
     if (destination === 'auth') authDestinationRef.current = null
     setPage(destination)
@@ -272,10 +410,45 @@ export default function App() {
 
   return (
     <>
-      <Navbar profile={profile} page={page} onNavigate={navigate} onLogout={logoutUser} />
+      <Navbar
+        profile={profile}
+        page={page}
+        onNavigate={navigate}
+        onLogout={logoutUser}
+        unreadNotifications={unreadNotifications}
+      />
 
-      {page === 'site-admin' && profile?.role === 'admin' ? (
-        <SiteAdmin content={siteContent} issue={siteContentIssue} onSave={saveSiteContent} toast={toast} />
+      {profile?.role === 'user' && !isUserProfileComplete(profile) && page !== 'profile' && (
+        <div className="container app-content">
+          <div className="alert alert-warning profile-completion-notice" role="status">
+            <div>
+              <strong>Complete seu cadastro</strong>
+              <span>Informe seu nome completo e celular para manter seus dados atualizados.</span>
+            </div>
+            <button type="button" className="btn btn-sm btn-dark" onClick={() => navigate('profile')}>
+              Atualizar meus dados
+            </button>
+          </div>
+        </div>
+      )}
+
+      {page === 'profile' && profile ? (
+        <UserProfile profile={profile} authUser={authUser} toast={toast} />
+      ) : page === 'notifications' && profile ? (
+        <Notifications user={profile} toast={toast} />
+      ) : isDisabledUser(profile) && page !== 'notifications' ? (
+        <main className="container app-content py-5" style={{ maxWidth: 760 }}>
+          <div className="alert alert-danger" role="alert">
+            <h1 className="h4">Acesso à conta desativado</h1>
+            <p className="mb-3">Sua conta foi desativada pela administração. O histórico de empréstimos foi preservado. Consulte suas notificações ou entre em contato com a equipe do ESTEAMULAB.</p>
+            <div className="d-flex flex-wrap gap-2">
+              <button className="btn btn-outline-dark" type="button" onClick={() => navigate('notifications')}>Ver notificações</button>
+              <button className="btn btn-dark" type="button" onClick={returnToLogin}>Sair</button>
+            </div>
+          </div>
+        </main>
+      ) : page === 'site-admin' && profile?.role === 'admin' ? (
+        <SiteAdmin content={siteContent} issue={siteContentIssue} onSave={saveSiteContent} toast={toast} db={db} />
       ) : page === 'home' ? (
         <InstitutionalHome
           onExplore={() => navigate('loans')}
@@ -352,8 +525,20 @@ export default function App() {
         </main>
       )}
 
-      <Footer profile={profile} showPartners={page !== 'auth'} />
-      <Analytics />
+      <Footer
+        profile={profile}
+        showPartners={page !== 'auth'}
+        onManageCookies={() => setCookieSettingsOpen(true)}
+      />
+      <CookieConsent
+        analyticsConsent={analyticsConsent}
+        ready={privacyConsentReady}
+        settingsOpen={cookieSettingsOpen}
+        saving={savingCookieChoice}
+        onSave={saveCookieChoice}
+        onClose={() => setCookieSettingsOpen(false)}
+      />
+      {privacyConsentReady && analyticsConsent === true && <Analytics />}
 
       {creatorEgg && <div className="creator-egg-backdrop" role="presentation">
         <section className="creator-egg" role="dialog" aria-modal="true" aria-labelledby="creator-egg-title">

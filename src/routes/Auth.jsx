@@ -24,7 +24,7 @@ function authErrorMessage(error) {
 
 export default function Auth({ toast, onCreatorClick }) {
   const [isRegistering, setIsRegistering] = useState(false)
-  const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '' })
+  const [form, setForm] = useState({ name: '', phone: '', email: '', password: '', confirmPassword: '' })
   const [adminForm, setAdminForm] = useState({ email: '', password: '' })
   const [sending, setSending] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
@@ -77,9 +77,21 @@ export default function Auth({ toast, onCreatorClick }) {
 
   // Abre o Google para autenticar ou cadastrar automaticamente um usuário comum.
   async function submitGoogle() {
+    const fullName = form.name.trim()
+    const phone = form.phone.trim()
+    if (fullName.split(/\s+/).length < 2) {
+      toast('Informe seu nome completo para continuar com o Google.')
+      return
+    }
+    const phoneDigits = phone.replace(/\D/g, '')
+    if (phoneDigits.length < 10 || phoneDigits.length > 15) {
+      toast('Informe um número de celular válido para continuar com o Google.')
+      return
+    }
+
     setSending(true)
     try {
-      await loginWithGoogle()
+      await loginWithGoogle({ name: fullName, phone })
     } catch (error) {
       toast(authErrorMessage(error))
     } finally {
@@ -159,7 +171,14 @@ export default function Auth({ toast, onCreatorClick }) {
           Usuários podem entrar com e-mail e senha ou Google. Contas de administrador são criadas no Firebase.
         </p>
 
-        <button type="button" className="btn btn-outline-secondary w-100 auth-google" data-tooltip="Entre com a sua conta Google" onClick={submitGoogle} disabled={sending}>
+        <div className="mb-3">
+          <label className="form-label" htmlFor="google-full-name">Nome completo <span className="text-muted">(obrigatório para Google)</span></label>
+          <input id="google-full-name" className="form-control mb-2" value={form.name} onChange={changeField('name')} autoComplete="name" required />
+          <label className="form-label" htmlFor="google-phone">Número do celular <span className="text-muted">(obrigatório para Google)</span></label>
+          <input id="google-phone" className="form-control" type="tel" value={form.phone} onChange={changeField('phone')} autoComplete="tel" placeholder="(00) 00000-0000" required />
+        </div>
+
+        <button type="button" className="btn btn-outline-secondary w-100 auth-google" data-tooltip="Informe nome completo e celular para continuar com Google" onClick={submitGoogle} disabled={sending}>
           <span className="google-mark" aria-hidden="true">G</span>
           Continuar com Google
         </button>
@@ -173,7 +192,7 @@ export default function Auth({ toast, onCreatorClick }) {
         <form onSubmit={submitEmail}>
           {isRegistering && (
             <>
-              <label className="form-label" htmlFor="auth-name">Nome</label>
+              <label className="form-label" htmlFor="auth-name">Nome completo</label>
               <input id="auth-name" className="form-control mb-2" value={form.name} onChange={changeField('name')} autoComplete="name" required />
             </>
           )}
@@ -246,6 +265,23 @@ export default function Auth({ toast, onCreatorClick }) {
             {educatorReflections[activeReflection].source}
           </a>
         </cite>
+        <div className="auth-reflection-controls" role="group" aria-label="Controles das frases">
+          <button
+            type="button"
+            aria-label="Frase anterior"
+            onClick={() => setActiveReflection(current => (current - 1 + educatorReflections.length) % educatorReflections.length)}
+          >
+            ‹
+          </button>
+          <span>{activeReflection + 1} / {educatorReflections.length}</span>
+          <button
+            type="button"
+            aria-label="Próxima frase"
+            onClick={() => setActiveReflection(current => (current + 1) % educatorReflections.length)}
+          >
+            ›
+          </button>
+        </div>
       </blockquote>
     </section>
   )

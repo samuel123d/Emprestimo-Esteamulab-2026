@@ -78,7 +78,7 @@ export async function loginAdmin(credentials) {
 }
 
 // Autentica com Google e cria um perfil comum se for a primeira entrada no app.
-export async function loginWithGoogle() {
+export async function loginWithGoogle({ name, phone }) {
   const provider = new GoogleAuthProvider()
   let credential
   try {
@@ -92,6 +92,17 @@ export async function loginWithGoogle() {
     throw error
   }
   await ensureUserProfile(credential.user)
+  const fullName = name.trim()
+  await updateProfile(credential.user, { displayName: fullName })
+  const profileUpdates = {
+    name: fullName,
+    phone: phone.trim(),
+  }
+  const profile = await getDoc(doc(firestore, 'users', credential.user.uid))
+  if (!profile.data()?.photoUrl && credential.user.photoURL) {
+    profileUpdates.photoUrl = credential.user.photoURL
+  }
+  await setDoc(doc(firestore, 'users', credential.user.uid), profileUpdates, { merge: true })
 
   return credential.user
 }
